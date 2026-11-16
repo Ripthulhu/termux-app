@@ -4,7 +4,17 @@ import android.text.InputType;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.TextAttribute;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
+import android.view.inputmethod.SurroundingText;
 import android.view.KeyEvent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.view.autofill.AutofillValue;
+import com.termux.app.terminal.io.TerminalToolbarViewPager;
 
 import androidx.preference.SwitchPreferenceCompat;
 
@@ -124,18 +134,19 @@ public class TermuxKeyboardInputTest {
         assertFalse(ReflectionHelpers.<Boolean>getField(activity.mTermuxTerminalViewClient, "mSoftKeyboardTextInputEnabled"));
     }
 
-    @Test public void autocorrectAndVoiceCompositionCommitOnlyTheAcceptedText() {
+    @Test public void composingTextAppearsImmediatelyAndFinishingDoesNotSendItAgain() {
         TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
         activity.getPreferences().setSoftKeyboardTextInputEnabled(true);
         TerminalView view = activity.getTerminalView();
         TerminalSession session = prepareTerminal(view);
         InputConnection connection = view.onCreateInputConnection(new EditorInfo());
         connection.setComposingText("teh", 1);
+        assertEquals("teh", readQueuedText(session));
         connection.setComposingText("the", 1);
-        assertEquals("", readQueuedText(session));
+        assertEquals("\u007f\u007fhe", readQueuedText(session));
         connection.commitText("the ", 1);
         connection.finishComposingText();
-        assertEquals("the ", readQueuedText(session));
+        assertEquals(" ", readQueuedText(session));
 
         connection.setComposingText("write", 1);
         connection.setComposingText("write a test", 1);
@@ -161,7 +172,7 @@ public class TermuxKeyboardInputTest {
         assertTrue(replaceText(connection, 1, 3, "he "));
         assertEquals("\u007f\u007fhe ", readQueuedText(session));
         assertEquals("the ", connection.getTextBeforeCursor(20, 0).toString());
-        assertFalse("An earlier range must not edit unrelated terminal text", replaceText(connection, 0, 2, "no"));
+        assertFalse("Invalid ranges must not edit terminal text", replaceText(connection, 0, 20, "no"));
         assertEquals("", readQueuedText(session));
 
         connection.commitText("😀", 1);
@@ -174,7 +185,7 @@ public class TermuxKeyboardInputTest {
         assertFalse("A stale correction cannot reach the next prompt", replaceText(connection, 1, 3, "no"));
         connection.commitText("text", 1);
         view.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, '/', false, false);
-        assertEquals("", connection.getTextBeforeCursor(20, 0).toString());
+        assertEquals("text/", connection.getTextBeforeCursor(20, 0).toString());
         readQueuedText(session);
         int[] controlReads = {0};
         view.setTerminalViewClient(new TermuxTerminalViewClientBase() {
@@ -185,5 +196,126 @@ public class TermuxKeyboardInputTest {
         assertEquals("\u0003", readQueuedText(session));
         assertEquals(1, controlReads[0]);
         assertEquals("", connection.getTextBeforeCursor(20, 0).toString());
+    }
+
+    @Test @Config(sdk = 33) public void keyboardReopeningAndAllContextQueriesKeepTheWholeWord() {
+        TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
+        activity.getPreferences().setSoftKeyboardTextInputEnabled(true);
+        TerminalView view = activity.getTerminalView();
+        TerminalSession session = prepareTerminal(view);
+        InputConnection connection = view.onCreateInputConnection(new EditorInfo());
+        connection.commitText("it didnt per", 1);
+        assertEquals("it didnt per", readQueuedText(session));
+        connection.closeConnection();
+        EditorInfo reopened = new EditorInfo();
+        connection = view.onCreateInputConnection(reopened);
+        assertEquals(12, reopened.initialSelStart);
+        assertEquals(12, reopened.initialSelEnd);
+        assertEquals("it didnt per", reopened.getInitialTextBeforeCursor(50, 0).toString());
+        connection.setComposingText("sist", 1);
+        assertEquals("sist", readQueuedText(session));
+        assertEquals("it didnt persist", connection.getTextBeforeCursor(50, 0).toString());
+        SurroundingText surrounding = connection.getSurroundingText(50, 50, 0);
+        assertEquals("it didnt persist", surrounding.getText().toString());
+        assertEquals(16, surrounding.getSelectionStart());
+        assertEquals(16, surrounding.getSelectionEnd());
+        assertEquals(0, surrounding.getOffset());
+        assertEquals("it didnt persist", connection.takeSnapshot().getSurroundingText().getText().toString());
+        assertEquals(12, connection.takeSnapshot().getCompositionStart());
+        assertEquals(16, connection.takeSnapshot().getCompositionEnd());
+        ExtractedText extracted = connection.getExtractedText(new ExtractedTextRequest(), InputConnection.GET_EXTRACTED_TEXT_MONITOR);
+        assertEquals("it didnt persist", extracted.text.toString());
+        assertEquals(16, extracted.selectionStart);
+        connection.finishComposingText();
+        assertEquals("", readQueuedText(session));
+    }
+
+    @Test @Config(sdk = 33) public void backspaceAndCursorEditsKeepTheWordVisibleToTheKeyboard() {
+        TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
+        activity.getPreferences().setSoftKeyboardTextInputEnabled(true);
+        TerminalView view = activity.getTerminalView();
+        TerminalSession session = prepareTerminal(view);
+        InputConnection connection = view.onCreateInputConnection(new EditorInfo());
+        connection.commitText("persix", 1);
+        readQueuedText(session);
+        view.onKeyDown(KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
+        assertEquals("\u007f", readQueuedText(session));
+        connection.commitText("st", 1);
+        assertEquals("st", readQueuedText(session));
+        assertEquals("persist", connection.getSurroundingText(50, 50, 0).getText().toString());
+        view.onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT));
+        assertEquals("persis", connection.getTextBeforeCursor(50, 0).toString());
+        assertEquals("t", connection.getTextAfterCursor(50, 0).toString());
+        assertEquals("persist", connection.getSurroundingText(50, 50, 0).getText().toString());
+        readQueuedText(session);
+        connection.setComposingRegion(0, 7);
+        connection.commitText("persists", 1);
+        assertEquals("\u001b[Cs", readQueuedText(session));
+        assertEquals("persists", connection.getTextBeforeCursor(50, 0).toString());
+    }
+
+    @Test @Config(sdk = 33) public void aBatchUsesOneConsistentEditorAndSupportsCorrectionsEarlierInTheInput() {
+        TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
+        activity.getPreferences().setSoftKeyboardTextInputEnabled(true);
+        TerminalView view = activity.getTerminalView();
+        TerminalSession session = prepareTerminal(view);
+        InputConnection connection = view.onCreateInputConnection(new EditorInfo());
+        connection.beginBatchEdit();
+        connection.commitText("the", 1);
+        connection.commitText(" cat", 1);
+        assertEquals("the cat", connection.getSurroundingText(50, 50, 0).getText().toString());
+        assertEquals("the cat", readQueuedText(session));
+        view.onKeyDown(KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
+        assertEquals("\u007f", readQueuedText(session));
+        connection.commitText("t", 1);
+        assertEquals("t", readQueuedText(session));
+        connection.endBatchEdit();
+        assertEquals("", readQueuedText(session));
+        assertTrue(replaceText(connection, 0, 3, "that"));
+        assertEquals("\u007f\u007f\u007f\u007f\u007fat cat\u001b[D\u001b[D\u001b[D\u001b[D", readQueuedText(session));
+        assertEquals("that", connection.getTextBeforeCursor(50, 0).toString());
+        assertEquals(" cat", connection.getTextAfterCursor(50, 0).toString());
+        assertEquals("that cat", connection.getExtractedText(new ExtractedTextRequest(), 0).text.toString());
+    }
+
+    @Test public void commandModeRetainsItsOriginalCompositionBehavior() {
+        TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
+        TerminalSession session = prepareTerminal(activity.getTerminalView());
+        InputConnection connection = activity.getTerminalView().onCreateInputConnection(new EditorInfo());
+        connection.setComposingText("teh", 1);
+        assertEquals("", readQueuedText(session));
+        connection.commitText("the ", 1);
+        connection.finishComposingText();
+        assertEquals("the ", readQueuedText(session));
+    }
+
+    @Test public void externalTextInputClipboardAndAutofillDoNotLeaveStaleCorrectionContext() {
+        TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
+        activity.getPreferences().setSoftKeyboardTextInputEnabled(true);
+        TerminalView view = activity.getTerminalView();
+        TerminalSession session = prepareTerminal(view);
+        InputConnection connection = view.onCreateInputConnection(new EditorInfo());
+        connection.commitText("old", 1);
+        readQueuedText(session);
+        EditText input = (EditText) new TerminalToolbarViewPager.PageAdapter(activity, null)
+            .instantiateItem(new FrameLayout(activity), 1);
+        input.setText("new");
+        input.onEditorAction(EditorInfo.IME_ACTION_SEND);
+        assertEquals("new", readQueuedText(session));
+        assertEquals("", connection.getTextBeforeCursor(50, 0).toString());
+
+        connection.commitText("old", 1);
+        readQueuedText(session);
+        ((ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE))
+            .setPrimaryClip(ClipData.newPlainText("test", "paste"));
+        activity.mTermuxTerminalViewClient.doPaste();
+        assertEquals("paste", readQueuedText(session));
+        assertEquals("", connection.getTextBeforeCursor(50, 0).toString());
+
+        connection.commitText("old", 1);
+        readQueuedText(session);
+        view.autofill(AutofillValue.forText("filled"));
+        assertEquals("filled", readQueuedText(session));
+        assertEquals("", connection.getTextBeforeCursor(50, 0).toString());
     }
 }

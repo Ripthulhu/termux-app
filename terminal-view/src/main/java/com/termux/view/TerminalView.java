@@ -14,6 +14,8 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.Selection;
+import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.view.ActionMode;
@@ -33,6 +35,8 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.TextAttribute;
 import android.widget.Scroller;
 
@@ -58,7 +62,11 @@ public final class TerminalView extends View {
     public TerminalRenderer mRenderer;
 
     public TerminalViewClient mClient;
-    private final StringBuilder mImeText = new StringBuilder();
+    private final Editable mImeText = new SpannableStringBuilder();
+    private String mImeSentText = "";
+    private int mImeCursor;
+    private int mImeExtractedTextToken = -1;
+    private boolean mApplyingImeEdit, mImeContextInvalidated;
 
     private TextSelectionCursorController mTextSelectionCursorController;
 
@@ -312,7 +320,8 @@ public final class TerminalView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-        mImeText.setLength(0);
+        if (Selection.getSelectionStart(mImeText) < 0) Selection.setSelection(mImeText, mImeText.length());
+        mImeExtractedTextToken = -1;
         // Ensure that inputType is only set if TerminalView is selected view with the keyboard and
         // an alternate view is not selected, like an EditText. This is necessary if an activity is
         // initially started with the alternate view or if activity is returned to from another app
@@ -321,7 +330,9 @@ public final class TerminalView extends View {
             if (mClient.shouldUseTextInput()) {
                 outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT |
                     InputType.TYPE_TEXT_FLAG_MULTI_LINE;
-                outAttrs.initialSelStart = outAttrs.initialSelEnd = 0;
+                outAttrs.initialSelStart = Selection.getSelectionStart(mImeText);
+                outAttrs.initialSelEnd = Selection.getSelectionEnd(mImeText);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) outAttrs.setInitialSurroundingText(mImeText);
             } else if (mClient.shouldEnforceCharBasedInput()) {
                 // Some keyboards seems do not reset the internal state on TYPE_NULL.
                 // Affects mostly Samsung stock keyboards.
@@ -350,31 +361,9 @@ public final class TerminalView extends View {
         // keyboard on Android TV (see https://github.com/termux/termux-app/issues/221).
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN;
 
+        if (mClient.isTerminalViewSelected() && mClient.shouldUseTextInput()) return new TerminalInputConnection();
+
         return new BaseInputConnection(this, true) {
-
-            @Override
-            @RequiresApi(34)
-            public boolean replaceText(int start, int end, CharSequence text, int newCursorPosition, TextAttribute textAttribute) {
-                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) mClient.logInfo(LOG_TAG,
-                    "IME: replaceText(" + start + ", " + end + ", " + text + ", " + newCursorPosition + ")");
-                // shortcut: corrections replace only the newly typed suffix; arbitrary terminal edits need the text-input page.
-                if (!mClient.shouldUseTextInput() || start < 0 || end < start ||
-                    end != mImeText.length() || newCursorPosition != 1 || mEmulator == null) return false;
-                if (start > 0 && start < end && Character.isHighSurrogate(mImeText.charAt(start - 1)) &&
-                    Character.isLowSurrogate(mImeText.charAt(start))) return false;
-                int deletes = mImeText.codePointCount(start, end);
-                for (int i = 0; i < deletes; i++) handleKeyCode(KeyEvent.KEYCODE_DEL, 0);
-                mImeText.setLength(start);
-                getEditable().clear();
-                sendTextToTerminal(text);
-                return true;
-            }
-
-            @Override
-            public CharSequence getTextBeforeCursor(int length, int flags) {
-                if (!mClient.shouldUseTextInput()) return super.getTextBeforeCursor(length, flags);
-                return mImeText.substring(Math.max(0, mImeText.length() - Math.max(0, length)));
-            }
 
             @Override
             public boolean finishComposingText() {
@@ -407,91 +396,245 @@ public final class TerminalView extends View {
                     mClient.logInfo(LOG_TAG, "IME: deleteSurroundingText(" + leftLength + ", " + rightLength + ")");
                 }
                 // The stock Samsung keyboard with 'Auto check spelling' enabled sends leftLength > 1.
-                if (mClient.shouldUseTextInput() && mEmulator != null) {
-                    int start = Math.max(0, mImeText.length() - Math.max(0, leftLength));
-                    if (start > 0 && start < mImeText.length() && Character.isHighSurrogate(mImeText.charAt(start - 1)) &&
-                        Character.isLowSurrogate(mImeText.charAt(start))) start--;
-                    int deletes = mImeText.codePointCount(start, mImeText.length()) +
-                        Math.max(0, leftLength - mImeText.length());
-                    for (int i = 0; i < deletes; i++) handleKeyCode(KeyEvent.KEYCODE_DEL, 0);
-                    mImeText.setLength(start);
-                    updateImeSelection();
-                } else {
-                    KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
-                    for (int i = 0; i < leftLength; i++) sendKeyEvent(deleteKey);
-                }
+                KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
+                for (int i = 0; i < leftLength; i++) sendKeyEvent(deleteKey);
                 return super.deleteSurroundingText(leftLength, rightLength);
             }
+        };
+    }
 
-            void sendTextToTerminal(CharSequence text) {
-                stopTextSelectionMode();
-                final int textLengthInChars = text.length();
-                for (int i = 0; i < textLengthInChars; i++) {
-                    char firstChar = text.charAt(i);
-                    int codePoint;
-                    if (Character.isHighSurrogate(firstChar)) {
-                        if (++i < textLengthInChars) {
-                            codePoint = Character.toCodePoint(firstChar, text.charAt(i));
-                        } else {
-                            // At end of string, with no low surrogate following the high:
-                            codePoint = TerminalEmulator.UNICODE_REPLACEMENT_CHAR;
-                        }
-                    } else {
-                        codePoint = firstChar;
-                    }
-
-                    // Check onKeyDown() for details.
-                    if (mClient.readShiftKey())
-                        codePoint = Character.toUpperCase(codePoint);
-
-                    boolean ctrlHeld = false;
-                    if (codePoint <= 31 && codePoint != 27) {
-                        if (codePoint == '\n') {
-                            // The AOSP keyboard and descendants seems to send \n as text when the enter key is pressed,
-                            // instead of a key event like most other keyboard apps. A terminal expects \r for the enter
-                            // key (although when icrnl is enabled this doesn't make a difference - run 'stty -icrnl' to
-                            // check the behaviour).
-                            codePoint = '\r';
-                        }
-
-                        // E.g. penti keyboard for ctrl input.
-                        ctrlHeld = true;
-                        switch (codePoint) {
-                            case 31:
-                                codePoint = '_';
-                                break;
-                            case 30:
-                                codePoint = '^';
-                                break;
-                            case 29:
-                                codePoint = ']';
-                                break;
-                            case 28:
-                                codePoint = '\\';
-                                break;
-                            default:
-                                codePoint += 96;
-                                break;
-                        }
-                    }
-
-                    inputCodePoint(KEY_EVENT_SOURCE_SOFT_KEYBOARD, codePoint, ctrlHeld, false);
+    private void sendTextToTerminal(CharSequence text) {
+        stopTextSelectionMode();
+        final int textLengthInChars = text.length();
+        for (int i = 0; i < textLengthInChars; i++) {
+            char firstChar = text.charAt(i);
+            int codePoint;
+            if (Character.isHighSurrogate(firstChar)) {
+                if (++i < textLengthInChars) {
+                    codePoint = Character.toCodePoint(firstChar, text.charAt(i));
+                } else {
+                    // At end of string, with no low surrogate following the high:
+                    codePoint = TerminalEmulator.UNICODE_REPLACEMENT_CHAR;
                 }
-                if (mClient.shouldUseTextInput()) updateImeSelection();
+            } else {
+                codePoint = firstChar;
             }
 
-        };
+            // Check onKeyDown() for details.
+            if (mClient.readShiftKey()) {
+                codePoint = Character.toUpperCase(codePoint);
+                if (mApplyingImeEdit) mImeContextInvalidated = true;
+            }
+
+            boolean ctrlHeld = false;
+            if (codePoint <= 31 && codePoint != 27) {
+                if (codePoint == '\n') {
+                    // The AOSP keyboard and descendants seems to send \n as text when the enter key is pressed,
+                    // instead of a key event like most other keyboard apps. A terminal expects \r for the enter
+                    // key (although when icrnl is enabled this doesn't make a difference - run 'stty -icrnl' to
+                    // check the behaviour).
+                    codePoint = '\r';
+                }
+
+                // E.g. penti keyboard for ctrl input.
+                ctrlHeld = true;
+                switch (codePoint) {
+                    case 31:
+                        codePoint = '_';
+                        break;
+                    case 30:
+                        codePoint = '^';
+                        break;
+                    case 29:
+                        codePoint = ']';
+                        break;
+                    case 28:
+                        codePoint = '\\';
+                        break;
+                    default:
+                        codePoint += 96;
+                        break;
+                }
+            }
+
+            inputCodePoint(KEY_EVENT_SOURCE_SOFT_KEYBOARD, codePoint, ctrlHeld, false);
+        }
     }
 
     /** Discard keyboard correction context after an external terminal edit. */
     public void resetImeText() {
-        mImeText.setLength(0);
+        if (mApplyingImeEdit) {
+            mImeContextInvalidated = true;
+            return;
+        }
+        mImeText.clear();
+        BaseInputConnection.removeComposingSpans(mImeText);
+        Selection.setSelection(mImeText, 0);
+        mImeSentText = "";
+        mImeCursor = 0;
         if (mClient != null && mClient.shouldUseTextInput()) updateImeSelection();
     }
 
     private void updateImeSelection() {
-        ((InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE))
-            .updateSelection(this, mImeText.length(), mImeText.length(), -1, -1);
+        InputMethodManager manager = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        manager.updateSelection(this, Selection.getSelectionStart(mImeText), Selection.getSelectionEnd(mImeText),
+            BaseInputConnection.getComposingSpanStart(mImeText), BaseInputConnection.getComposingSpanEnd(mImeText));
+        if (mImeExtractedTextToken >= 0) manager.updateExtractedText(this, mImeExtractedTextToken, getImeExtractedText());
+    }
+
+    private ExtractedText getImeExtractedText() {
+        ExtractedText text = new ExtractedText();
+        text.text = mImeText.toString();
+        text.selectionStart = Selection.getSelectionStart(mImeText);
+        text.selectionEnd = Selection.getSelectionEnd(mImeText);
+        text.partialStartOffset = text.partialEndOffset = -1;
+        return text;
+    }
+
+    private boolean isImeBoundary(int position) {
+        return position >= 0 && position <= mImeText.length() && !(position > 0 && position < mImeText.length() &&
+            Character.isHighSurrogate(mImeText.charAt(position - 1)) && Character.isLowSurrogate(mImeText.charAt(position)));
+    }
+
+    private class TerminalInputConnection extends BaseInputConnection {
+        private int mBatchDepth;
+
+        TerminalInputConnection() { super(TerminalView.this, true); }
+
+        // Every IME query, composition and snapshot must use the same document.
+        @Override public Editable getEditable() { return mImeText; }
+
+        @Override public boolean beginBatchEdit() { mBatchDepth++; return true; }
+
+        @Override public boolean endBatchEdit() {
+            if (mBatchDepth == 0) return false;
+            mBatchDepth--;
+            synchronizeText();
+            return mBatchDepth > 0;
+        }
+
+        @Override public boolean setSelection(int start, int end) {
+            if (!isImeBoundary(start) || !isImeBoundary(end)) return false;
+            boolean result = super.setSelection(start, end);
+            synchronizeText();
+            return result;
+        }
+
+        @Override @RequiresApi(34)
+        public boolean replaceText(int start, int end, CharSequence text, int newCursorPosition,
+                                   TextAttribute attributes) {
+            if (!isImeBoundary(start) || !isImeBoundary(end)) return false;
+            beginBatchEdit();
+            try {
+                finishComposingText();
+                Selection.setSelection(mImeText, start, end);
+                return commitText(text, newCursorPosition);
+            } finally {
+                endBatchEdit();
+            }
+        }
+
+        @Override public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+            if (beforeLength < 0 || afterLength < 0) return false;
+            int start = Math.min(Selection.getSelectionStart(mImeText), Selection.getSelectionEnd(mImeText));
+            int end = Math.max(Selection.getSelectionStart(mImeText), Selection.getSelectionEnd(mImeText));
+            int composingStart = getComposingSpanStart(mImeText), composingEnd = getComposingSpanEnd(mImeText);
+            if (composingStart >= 0) start = Math.min(start, composingStart);
+            if (composingEnd >= 0) end = Math.max(end, composingEnd);
+            beforeLength = Math.min(beforeLength, start);
+            afterLength = Math.min(afterLength, mImeText.length() - end);
+            if (!isImeBoundary(Math.max(0, start - beforeLength))) beforeLength++;
+            if (!isImeBoundary((int) Math.min(mImeText.length(), (long) end + afterLength))) afterLength++;
+            return super.deleteSurroundingText(beforeLength, afterLength);
+        }
+
+        @Override public ExtractedText getExtractedText(ExtractedTextRequest request, int flags) {
+            if (request != null && (flags & InputConnection.GET_EXTRACTED_TEXT_MONITOR) != 0)
+                mImeExtractedTextToken = request.token;
+            return getImeExtractedText();
+        }
+
+        private void synchronizeText() {
+            if (mEmulator == null || mTermSession == null) { resetImeText(); return; }
+            String next = mImeText.toString();
+            int cursor = Selection.getSelectionEnd(mImeText);
+            int prefix = 0;
+            while (prefix < mImeSentText.length() && prefix < next.length() &&
+                mImeSentText.charAt(prefix) == next.charAt(prefix)) prefix++;
+            if (prefix > 0 && prefix < mImeSentText.length() &&
+                Character.isLowSurrogate(mImeSentText.charAt(prefix))) prefix--;
+
+            mApplyingImeEdit = true;
+            mImeContextInvalidated = false;
+            try {
+                if (!next.equals(mImeSentText)) {
+                    moveCursor(mImeSentText.length());
+                    int deletes = mImeSentText.codePointCount(prefix, mImeSentText.length());
+                    for (int i = 0; i < deletes; i++) handleKeyCode(KeyEvent.KEYCODE_DEL, 0);
+                    sendTextToTerminal(next.substring(prefix));
+                    mImeSentText = next;
+                    mImeCursor = next.length();
+                }
+                if (!mImeContextInvalidated) moveCursor(cursor);
+            } finally {
+                mApplyingImeEdit = false;
+            }
+            if (mImeContextInvalidated) resetImeText();
+            else if (mBatchDepth == 0) updateImeSelection();
+        }
+
+        private void moveCursor(int target) {
+            int key = target < mImeCursor ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT;
+            int steps = mImeSentText.codePointCount(Math.min(target, mImeCursor), Math.max(target, mImeCursor));
+            for (int i = 0; i < steps; i++) handleKeyCode(key, 0);
+            mImeCursor = target;
+        }
+    }
+
+    private void recordImeCodePoint(int codePoint, boolean modified) {
+        if (!mClient.shouldUseTextInput()) return;
+        if (modified || codePoint < 32 || codePoint == 127) { resetImeText(); return; }
+        if (mApplyingImeEdit) return;
+        int cursor = Math.max(0, Selection.getSelectionEnd(mImeText));
+        String text = new String(Character.toChars(codePoint));
+        mImeText.insert(cursor, text);
+        Selection.setSelection(mImeText, cursor + text.length());
+        BaseInputConnection.removeComposingSpans(mImeText);
+        mImeSentText = mImeText.toString();
+        mImeCursor = Selection.getSelectionEnd(mImeText);
+        updateImeSelection();
+    }
+
+    private void recordImeKey(int key, int modifiers) {
+        if (!mClient.shouldUseTextInput() || mApplyingImeEdit) return;
+        if ((modifiers & ~KeyHandler.KEYMOD_NUM_LOCK) != 0) { resetImeText(); return; }
+        int cursor = Math.max(0, Selection.getSelectionEnd(mImeText));
+        switch (key) {
+            case KeyEvent.KEYCODE_DEL:
+                if (cursor > 0) {
+                    int start = Character.offsetByCodePoints(mImeText, cursor, -1);
+                    mImeText.delete(start, cursor);
+                    cursor = start;
+                }
+                break;
+            case KeyEvent.KEYCODE_FORWARD_DEL:
+                if (cursor < mImeText.length()) mImeText.delete(cursor, Character.offsetByCodePoints(mImeText, cursor, 1));
+                break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (cursor > 0) cursor = Character.offsetByCodePoints(mImeText, cursor, -1);
+                break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (cursor < mImeText.length()) cursor = Character.offsetByCodePoints(mImeText, cursor, 1);
+                break;
+            case KeyEvent.KEYCODE_MOVE_HOME: cursor = 0; break;
+            case KeyEvent.KEYCODE_MOVE_END: cursor = mImeText.length(); break;
+            default: resetImeText(); return;
+        }
+        BaseInputConnection.removeComposingSpans(mImeText);
+        Selection.setSelection(mImeText, cursor);
+        mImeSentText = mImeText.toString();
+        mImeCursor = cursor;
+        updateImeSelection();
     }
 
     @Override
@@ -828,7 +971,6 @@ public final class TerminalView extends View {
      */
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        resetImeText();
         if (TERMINAL_VIEW_KEY_LOGGING_ENABLED)
             mClient.logInfo(LOG_TAG, "onKeyDown(keyCode=" + keyCode + ", isSystem()=" + event.isSystem() + ", event=" + event + ")");
         if (mEmulator == null) return true;
@@ -837,12 +979,14 @@ public final class TerminalView extends View {
         }
 
         if (mClient.onKeyDown(keyCode, event, mTermSession)) {
+            resetImeText();
             invalidate();
             return true;
         } else if (event.isSystem() && (!mClient.shouldBackButtonBeMappedToEscape() || keyCode != KeyEvent.KEYCODE_BACK)) {
             return super.onKeyDown(keyCode, event);
         } else if (event.getAction() == KeyEvent.ACTION_MULTIPLE && keyCode == KeyEvent.KEYCODE_UNKNOWN) {
             mTermSession.write(event.getCharacters());
+            resetImeText();
             return true;
         } else if (keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH) {
             return super.onKeyDown(keyCode, event);
@@ -906,7 +1050,6 @@ public final class TerminalView extends View {
     }
 
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent) {
-        if (eventSource != KEY_EVENT_SOURCE_SOFT_KEYBOARD) resetImeText();
         if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
             mClient.logInfo(LOG_TAG, "inputCodePoint(eventSource=" + eventSource + ", codePoint=" + codePoint + ", controlDownFromEvent=" + controlDownFromEvent + ", leftAltDownFromEvent="
                 + leftAltDownFromEvent + ")");
@@ -924,11 +1067,6 @@ public final class TerminalView extends View {
         if (mClient.onCodePoint(codePoint, controlDown, mTermSession)) {
             resetImeText();
             return;
-        }
-
-        if (eventSource == KEY_EVENT_SOURCE_SOFT_KEYBOARD && mClient.shouldUseTextInput()) {
-            if (controlDown || altDown || codePoint < 32 || codePoint == 127) mImeText.setLength(0);
-            else mImeText.appendCodePoint(codePoint);
         }
 
         if (controlDown) {
@@ -976,6 +1114,7 @@ public final class TerminalView extends View {
 
             // If left alt, send escape before the code point to make e.g. Alt+B and Alt+F work in readline:
             mTermSession.writeCodePoint(altDown, codePoint);
+            recordImeCodePoint(codePoint, controlDown || altDown);
         }
     }
 
@@ -992,6 +1131,7 @@ public final class TerminalView extends View {
         String code = KeyHandler.getCode(keyCode, keyMod, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode());
         if (code == null) return false;
         mTermSession.write(code);
+        recordImeKey(keyCode, keyMod);
         return true;
     }
 
@@ -1157,6 +1297,7 @@ public final class TerminalView extends View {
     @Override
     public void autofill(AutofillValue value) {
         if (value.isText()) {
+            resetImeText();
             mTermSession.write(value.getTextValue().toString());
         }
 

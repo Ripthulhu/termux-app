@@ -291,7 +291,7 @@ The terminal toolbar's input page remains a single-line native EditText with Bod
 
 The default extra-key matrix uses a keyboard icon in the former minus-key position. It shares the drawer's keyboard vector, has a localized show/hide description and uses the existing keyboard toggle action. Custom key matrices and display labels remain supported.
 
-Settings → Termux → Terminal I/O → Keyboard contains an opt-in Autocorrect and voice typing switch. It defaults off and uses the existing native preference row without an unused icon gutter. Enabling it requests normal multiline text with autocorrect while retaining no-fullscreen behavior. Gboard controls its microphone and voice permission. The terminal accepts corrections to the newly typed suffix; control keys, external input, paste and session changes discard stale correction context. Earlier text can be edited through the existing text-input page.
+Settings → Termux → Terminal I/O → Keyboard contains an opt-in Autocorrect and voice typing switch. It defaults off and uses the existing native preference row without an unused icon gutter. Enabling it requests normal multiline text with autocorrect while retaining no-fullscreen behavior. Gboard controls its microphone and voice permission. One persistent native Editable supplies surrounding text, extracted text, snapshots, cursor position and composition; reopening the keyboard retains the word already typed. Composition appears immediately. Backspace, local cursor movement and corrections within the known input update this same document. Commands, history/completion, paste and session changes discard context the terminal cannot infer. This context covers locally typed input, not text read from terminal output.
 
 ## Do's and Don'ts
 

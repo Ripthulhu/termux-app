@@ -115,6 +115,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         boolean textInputEnabled = shouldUseTextInput();
         if (mSoftKeyboardTextInputEnabled != textInputEnabled) {
             mSoftKeyboardTextInputEnabled = textInputEnabled;
+            mActivity.getTerminalView().resetImeText();
             ((InputMethodManager) mActivity.getSystemService(Context.INPUT_METHOD_SERVICE))
                 .restartInput(mActivity.getTerminalView());
         }
@@ -808,8 +809,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (!session.isRunning()) return;
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
-        if (text != null)
+        if (text != null) {
+            mActivity.getTerminalView().resetImeText();
             session.getEmulator().paste(text);
+        }
     }
 
 }
