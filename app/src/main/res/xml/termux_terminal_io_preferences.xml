@@ -2,6 +2,7 @@
 
     <PreferenceCategory
         app:key="keyboard"
+        app:iconSpaceReserved="false"
         app:title="@string/termux_keyboard_header">
 
         <SwitchPreferenceCompat
@@ -25,6 +26,38 @@
             app:summaryOn="@string/termux_soft_keyboard_enabled_only_if_no_hardware_on"
             app:title="@string/termux_soft_keyboard_enabled_only_if_no_hardware_title" />
 
+        <SwitchPreferenceCompat
+            app:key="show_extra_keys"
+            app:iconSpaceReserved="false"
+            app:defaultValue="true"
+            app:title="@string/settings_show_extra_keys"
+            app:summary="@string/settings_show_extra_keys_summary" />
+
+        <SwitchPreferenceCompat
+            app:key="compact_keyboard"
+            app:iconSpaceReserved="false"
+            app:defaultValue="true"
+            app:dependency="show_extra_keys"
+            app:title="@string/settings_compact_keys"
+            app:summary="@string/settings_compact_keys_summary" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:iconSpaceReserved="false"
+        app:title="@string/settings_behavior">
+
+        <SwitchPreferenceCompat
+            app:key="screen_always_on"
+            app:iconSpaceReserved="false"
+            app:title="@string/settings_keep_screen_on"
+            app:summary="@string/settings_keep_screen_on_summary" />
+
+        <SwitchPreferenceCompat
+            app:key="keep_terminal_visible"
+            app:iconSpaceReserved="false"
+            app:title="@string/action_keep_terminal_visible"
+            app:summary="@string/settings_keep_terminal_visible_summary" />
     </PreferenceCategory>
 
 </PreferenceScreen>

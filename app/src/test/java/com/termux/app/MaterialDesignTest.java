@@ -18,9 +18,13 @@ import static org.junit.Assert.*;
 @Config(sdk = 28)
 public class MaterialDesignTest {
     private void layout(View view, int widthDp) {
+        layout(view, widthDp, 800);
+    }
+
+    private void layout(View view, int widthDp, int heightDp) {
         float density = view.getResources().getDisplayMetrics().density;
         int width = Math.round(widthDp * density);
-        int height = Math.round(800 * density);
+        int height = Math.round(heightDp * density);
         view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         view.layout(0, 0, width, height);
@@ -47,6 +51,27 @@ public class MaterialDesignTest {
         assertFalse(activity.isFinishing());
     }
 
+    @Test public void shortWideWindowsUseOneKeyRowAndKeepSessionsAsADrawer() {
+        TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
+        View root = activity.findViewById(R.id.activity_termux_root_relative_layout);
+        View panel = activity.findViewById(R.id.left_drawer);
+        layout(root, 920, 390);
+        assertSame(activity.getDrawer(), panel.getParent());
+        assertEquals(1, activity.getTermuxTerminalExtraKeys().getExtraKeysInfo().getMatrix().length);
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.settings_button).getVisibility());
+        int compactHeight = activity.getTerminalToolbarViewPager().getLayoutParams().height;
+
+        activity.getPreferences().setCompactKeyboard(false);
+        layout(root, 920, 380);
+        assertEquals(2, activity.getTermuxTerminalExtraKeys().getExtraKeysInfo().getMatrix().length);
+        assertTrue(activity.getTerminalToolbarViewPager().getLayoutParams().height > compactHeight);
+
+        activity.getPreferences().setCompactKeyboard(true);
+        layout(root, 920, 600);
+        assertSame(root, panel.getParent());
+        assertEquals(2, activity.getTermuxTerminalExtraKeys().getExtraKeysInfo().getMatrix().length);
+    }
+
     @Test public void narrowWindowsScrollKeysWithoutShrinkingTheirTouchTargets() {
         TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
         HorizontalScrollView scroll = (HorizontalScrollView) LayoutInflater.from(activity)
@@ -70,7 +95,7 @@ public class MaterialDesignTest {
         TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
         View panel = activity.findViewById(R.id.left_drawer);
         android.widget.LinearLayout header = panel.findViewById(R.id.session_panel_header);
-        layout(panel, 164);
+        layout(panel, 100);
         assertEquals(android.widget.LinearLayout.VERTICAL, header.getOrientation());
         layout(panel, 320);
         assertEquals(android.widget.LinearLayout.HORIZONTAL, header.getOrientation());

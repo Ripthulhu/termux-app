@@ -12,6 +12,7 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import com.termux.R;
 import com.termux.app.terminal.TermuxSessionsListViewController;
 import com.termux.shared.shell.command.ExecutionCommand;
+import com.termux.shared.termux.shell.TermuxShellManager;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalSession;
 import org.robolectric.util.ReflectionHelpers;
@@ -27,6 +28,8 @@ import org.robolectric.shadows.ShadowDialog;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -80,6 +83,40 @@ public class TermuxNavigationTest {
         activity.findViewById(R.id.resume_codex_button).performClick();
         assertEquals(activity.getString(R.string.msg_codex_not_installed),
             ((TextView) ShadowDialog.getLatestDialog().findViewById(android.R.id.message)).getText());
+    }
+
+    @Test
+    @Config(sdk = 30)
+    public void codexShortcutAndResumeReuseTheSameLiveTerminalRegardlessOfItsName() {
+        TermuxService service = Robolectric.buildService(TermuxService.class).get();
+        TermuxShellManager manager = new TermuxShellManager(service);
+        ReflectionHelpers.setField(service, "mShellManager", manager);
+        TerminalSession terminal = new TerminalSession("/system/bin/sh", "/", new String[0], new String[0], 100, null);
+        terminal.mSessionName = "Renamed";
+        TermuxSession existing = ReflectionHelpers.callConstructor(TermuxSession.class,
+            ClassParameter.from(TerminalSession.class, terminal),
+            ClassParameter.from(ExecutionCommand.class, new ExecutionCommand()),
+            ClassParameter.from(TermuxSession.TermuxSessionClient.class, service),
+            ClassParameter.from(boolean.class, false));
+        manager.mTermuxSessions.add(existing);
+        ReflectionHelpers.setField(service, "mCodexSession", existing);
+
+        ExecutionCommand shortcut = new ExecutionCommand(1, TermuxService.CODEX_SHORTCUT, null,
+            null, "/", ExecutionCommand.Runner.TERMINAL_SESSION.getName(), false);
+        shortcut.isPluginExecutionCommand = true;
+        manager.mPendingPluginExecutionCommands.add(shortcut);
+        assertSame(existing, service.createTermuxSession(shortcut));
+        assertTrue(manager.mPendingPluginExecutionCommands.isEmpty());
+
+        ExecutionCommand resume = new ExecutionCommand(2, TermuxService.CODEX_EXECUTABLE, new String[]{"resume", "--all"},
+            null, "/", ExecutionCommand.Runner.TERMINAL_SESSION.getName(), false);
+        assertSame(existing, service.createTermuxSession(resume));
+        assertEquals(1, service.getTermuxSessionsSize());
+
+        resume.arguments = new String[]{"resume", "conversation-id"};
+        assertFalse(TermuxService.isCodexLaunch(resume));
+        ReflectionHelpers.setField(terminal, "mShellPid", -1);
+        assertNull(service.getRunningCodexSession());
     }
 
     @Test

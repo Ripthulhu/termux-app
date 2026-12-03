@@ -50,6 +50,7 @@ import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -75,6 +76,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private final IBinder mBinder = new LocalBinder();
 
     private final Handler mHandler = new Handler();
+
+    public static final String CODEX_EXECUTABLE = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/codex";
+    public static final String CODEX_SHORTCUT = TermuxConstants.TERMUX_SHORTCUT_SCRIPTS_DIR_PATH + "/Codex";
+    private TermuxSession mCodexSession;
 
 
     /** The full implementation of the {@link TerminalSessionClient} interface to be used by {@link TerminalSession}
@@ -540,7 +545,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         TermuxSession newTermuxSession = null;
         ShellCreateMode shellCreateMode = processShellCreateMode(executionCommand);
         if (shellCreateMode == null) return;
-        if (ShellCreateMode.NO_SHELL_WITH_NAME.equals(shellCreateMode)) {
+        if (ShellCreateMode.NO_SHELL_WITH_NAME.equals(shellCreateMode) && !isCodexLaunch(executionCommand)) {
             newTermuxSession = getTermuxSessionForShellName(executionCommand.shellName);
             if (newTermuxSession != null)
                 Logger.logVerbose(LOG_TAG, "Existing TermuxSession with \"" + executionCommand.shellName + "\" shell name found for shell create mode \"" + shellCreateMode.getMode() + "\"");
@@ -582,6 +587,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             return null;
         }
 
+        boolean codexLaunch = isCodexLaunch(executionCommand);
+        if (codexLaunch && getRunningCodexSession() != null) {
+            mShellManager.mPendingPluginExecutionCommands.remove(executionCommand);
+            return mCodexSession;
+        }
+
         executionCommand.setShellCommandShellEnvironment = true;
         executionCommand.terminalTranscriptRows = mProperties.getTerminalTranscriptRows();
 
@@ -606,6 +617,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
 
         mShellManager.mTermuxSessions.add(newTermuxSession);
+        if (codexLaunch) {
+            TermuxSession previous = mCodexSession;
+            mCodexSession = newTermuxSession;
+            if (previous != null) removeTermuxSession(previous.getTerminalSession());
+        }
 
         // Remove the execution command from the pending plugin execution commands list since it has
         // now been processed
@@ -623,6 +639,21 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         TermuxActivity.updateTermuxActivityStyling(this, false);
 
         return newTermuxSession;
+    }
+
+    static boolean isCodexLaunch(ExecutionCommand command) {
+        if (command.isFailsafe || command.isPluginExecutionCommandWithPendingResult()) return false;
+        if (CODEX_SHORTCUT.equals(command.executable))
+            return command.arguments == null || command.arguments.length == 0;
+        return CODEX_EXECUTABLE.equals(command.executable) &&
+            Arrays.equals(command.arguments, new String[]{"resume", "--all"});
+    }
+
+    @Nullable
+    public synchronized TerminalSession getRunningCodexSession() {
+        if (mCodexSession == null || !mShellManager.mTermuxSessions.contains(mCodexSession)) return null;
+        TerminalSession terminal = mCodexSession.getTerminalSession();
+        return terminal.isRunning() ? terminal : null;
     }
 
     /** Remove a TermuxSession. */

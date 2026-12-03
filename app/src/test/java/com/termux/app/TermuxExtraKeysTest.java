@@ -55,7 +55,7 @@ public class TermuxExtraKeysTest {
 
 
     @Test
-    public void defaultKeysIncludePromptControlsAndSendShiftTabAsAKeyChord() throws Exception {
+    public void defaultKeysIncludePromptControlsAndSendShiftChords() throws Exception {
         ExtraKeysInfo info = new ExtraKeysInfo(TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS,
             TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
         Map<String, ExtraKeyButton> keys = new HashMap<>();
@@ -63,9 +63,10 @@ public class TermuxExtraKeysTest {
             assertEquals(7, row.length);
             for (ExtraKeyButton key : row) keys.put(key.getKey(), key);
         }
-        for (String key : new String[]{"ESC", "TAB", "SHIFT TAB", "LEFT", "UP", "DOWN", "RIGHT", "ENTER", "KEYBOARD"})
+        for (String key : new String[]{"ESC", "TAB", "SHIFT TAB", "SHIFT LEFT", "LEFT", "UP", "DOWN", "RIGHT", "ENTER", "KEYBOARD"})
             assertTrue(key, keys.containsKey(key));
         assertFalse(keys.containsKey("-"));
+        assertEquals("/", keys.get("SHIFT LEFT").getPopup().getKey());
         assertEquals("PGUP", keys.get("HOME").getPopup().getKey());
         assertEquals("PGDN", keys.get("END").getPopup().getKey());
 
@@ -81,6 +82,9 @@ public class TermuxExtraKeysTest {
         };
         extraKeys.onExtraKeyButtonClick(null, keys.get("SHIFT TAB"), null);
         assertEquals("TAB", received[0]);
+        assertTrue(shifted[0]);
+        extraKeys.onExtraKeyButtonClick(null, keys.get("SHIFT LEFT"), null);
+        assertEquals("LEFT", received[0]);
         assertTrue(shifted[0]);
         extraKeys.onExtraKeyButtonClick(null, keys.get("ENTER"), null);
         assertEquals("ENTER", received[0]);

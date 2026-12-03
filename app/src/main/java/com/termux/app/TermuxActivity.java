@@ -44,7 +44,6 @@ import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
-import com.termux.shared.activity.media.AppCompatActivityUtils;
 import com.termux.shared.data.IntentUtils;
 import com.termux.shared.android.PermissionUtils;
 import com.termux.shared.data.DataUtils;
@@ -62,8 +61,6 @@ import com.termux.shared.termux.interact.TextInputDialogUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
-import com.termux.shared.termux.theme.TermuxThemeUtils;
-import com.termux.shared.theme.NightMode;
 import com.termux.shared.view.ViewUtils;
 import com.termux.shared.view.KeyboardUtils;
 import com.termux.terminal.TerminalSession;
@@ -77,6 +74,7 @@ import androidx.annotation.ChecksSdkIntAtLeast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.GravityCompat;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
@@ -192,6 +190,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private float mTerminalToolbarDefaultHeight;
     private boolean mSessionPanelExpanded;
+    private boolean mInPictureInPicture;
+    private int mAppliedTerminalFontSize;
 
 
     private static final int CONTEXT_MENU_SELECT_URL_ID = 0;
@@ -352,6 +352,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mIsInvalidState) return;
 
+        int fontSize = mPreferences.getFontSize();
+        if (mAppliedTerminalFontSize != fontSize) {
+            mAppliedTerminalFontSize = fontSize;
+            mTerminalView.setTextSize(fontSize);
+        }
+        mTerminalView.setKeepScreenOn(mPreferences.shouldKeepScreenOn());
+        MaterialButton keepVisible = findViewById(R.id.keep_terminal_visible_button);
+        keepVisible.setChecked(mPreferences.shouldKeepTerminalVisible());
+        updatePictureInPictureViews(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
+
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onResume();
 
@@ -495,13 +505,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
 
     private void setActivityTheme() {
-        // Update NightMode.APP_NIGHT_MODE
-        TermuxThemeUtils.setAppNightMode(mProperties.getNightMode());
-
-        // Set activity night mode. If NightMode.SYSTEM is set, then android will automatically
-        // trigger recreation of activity when uiMode/dark mode configuration is changed so that
-        // day or night theme takes affect.
-        AppCompatActivityUtils.setNightMode(this, NightMode.getAppNightMode().getName(), true);
+        TermuxApplication.updateAppTheme(this);
     }
 
     private void setMargins() {
@@ -578,10 +582,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         ViewGroup.LayoutParams layoutParams = terminalToolbarViewPager.getLayoutParams();
         float rowHeight = Math.max(mTerminalToolbarDefaultHeight * mProperties.getTerminalToolbarHeightScaleFactor(),
             48 * getResources().getDisplayMetrics().density);
-        layoutParams.height = Math.round(rowHeight *
-            (mTermuxTerminalExtraKeys.getExtraKeysInfo() == null ? 0 : mTermuxTerminalExtraKeys.getExtraKeysInfo().getMatrix().length)) +
-            terminalToolbarViewPager.getPaddingBottom();
-        terminalToolbarViewPager.setLayoutParams(layoutParams);
+        int rows = mTermuxTerminalExtraKeys.getExtraKeysInfo() == null ? 0 :
+            mTermuxTerminalExtraKeys.getExtraKeysInfo().getMatrix().length;
+        int height = Math.round(rowHeight * rows) + terminalToolbarViewPager.getPaddingBottom();
+        if (layoutParams.height != height) {
+            layoutParams.height = height;
+            terminalToolbarViewPager.setLayoutParams(layoutParams);
+        }
     }
 
     public void toggleTerminalToolbar() {
@@ -591,6 +598,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         final boolean showNow = mPreferences.toogleShowTerminalToolbar();
         Logger.showToast(this, (showNow ? getString(R.string.msg_enabling_terminal_toolbar) : getString(R.string.msg_disabling_terminal_toolbar)), true);
         terminalToolbarViewPager.setVisibility(showNow ? View.VISIBLE : View.GONE);
+        View root = findViewById(R.id.activity_termux_root_relative_layout);
+        updateTerminalLayout(root.getWidth(), root.getHeight());
         if (showNow && isTerminalToolbarTextInputViewSelected()) {
             // Focus the text input view if just revealed.
             findViewById(R.id.terminal_toolbar_text_input).requestFocus();
@@ -614,7 +623,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             LinearLayout header = findViewById(R.id.session_panel_header);
             TextView title = findViewById(R.id.session_panel_title);
             float requiredWidth = title.getPaint().measureText(title.getText().toString()) +
-                title.getPaddingStart() + 144 * getResources().getDisplayMetrics().density;
+                title.getPaddingStart() + 96 * getResources().getDisplayMetrics().density;
             boolean stacked = right - left < requiredWidth;
             int orientation = stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL;
             if (header.getOrientation() == orientation) return;
@@ -642,7 +651,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         });
         findViewById(R.id.close_sessions_button).setOnClickListener(v -> closeSessionDrawer());
         findViewById(R.id.activity_termux_root_relative_layout).addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
-            updateSessionPanel(right - left));
+            updateTerminalLayout(right - left, bottom - top));
         int surface = MaterialColors.getColor(findViewById(R.id.terminal_navigation_bar),
             com.google.android.material.R.attr.colorSurface);
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
@@ -651,10 +660,42 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             .setAppearanceLightNavigationBars(MaterialColors.isColorLight(surface));
     }
 
-    private void updateSessionPanel(int width) {
+    private void updateTerminalLayout(int width, int height) {
+        float density = getResources().getDisplayMetrics().density;
+        boolean shortWindow = height > 0 && height < 480 * density;
+        boolean compactChanged = mTermuxTerminalExtraKeys.setCompact(mPreferences.shouldUseCompactKeyboard() &&
+            shortWindow && width >= 600 * density);
+        ViewPager pager = getTerminalToolbarViewPager();
+        boolean compactKeys = mTermuxTerminalExtraKeys.isCompact();
+        int horizontalSpace = compactKeys ? Math.max(0, (width - Math.round(840 * density)) / 2) : 0;
+        int bottomSpace = compactKeys ? 0 : Math.round(8 * density);
+        if (pager.getPaddingLeft() != horizontalSpace || pager.getPaddingBottom() != bottomSpace)
+            pager.setPadding(horizontalSpace, 0, horizontalSpace, bottomSpace);
+
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(mTermuxActivityRootView);
+        boolean typingInShortWindow = compactKeys && mPreferences.shouldShowTerminalToolbar() &&
+            insets != null && insets.isVisible(WindowInsetsCompat.Type.ime());
+        boolean hideBar = mInPictureInPicture || typingInShortWindow;
+        View bar = findViewById(R.id.terminal_navigation_bar);
+        int visibility = hideBar ? View.GONE : View.VISIBLE;
+        if (bar.getVisibility() != visibility) {
+            bar.setVisibility(visibility);
+            RelativeLayout.LayoutParams drawerParams = (RelativeLayout.LayoutParams) getDrawer().getLayoutParams();
+            drawerParams.addRule(RelativeLayout.BELOW, hideBar ? 0 : R.id.terminal_navigation_bar);
+            getDrawer().setLayoutParams(drawerParams);
+        }
+        if (compactChanged) {
+            setTerminalToolbarHeight();
+            if (mExtraKeysView != null)
+                mExtraKeysView.reload(mTermuxTerminalExtraKeys.getExtraKeysInfo(), mTerminalToolbarDefaultHeight);
+        }
+        updateSessionPanel(width, shortWindow);
+    }
+
+    private void updateSessionPanel(int width, boolean shortWindow) {
         if (width <= 0) return;
         float density = getResources().getDisplayMetrics().density;
-        boolean expanded = width / density >= 840 &&
+        boolean expanded = !shortWindow && width / density >= 840 &&
             !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
         View panel = findViewById(R.id.left_drawer);
         int compactWidth = Math.min(Math.round(320 * density), Math.max(0, width - Math.round(16 * density)));
@@ -770,11 +811,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private void updatePictureInPictureViews(boolean inPictureInPictureMode) {
         if (mPreferences == null) return;
+        mInPictureInPicture = inPictureInPictureMode;
         mTermuxActivityRootView.setBackgroundColor(inPictureInPictureMode ? Color.BLACK : Color.TRANSPARENT);
         getWindow().getDecorView().setBackgroundColor(inPictureInPictureMode ? Color.BLACK :
             MaterialColors.getColor(mTerminalView, com.google.android.material.R.attr.colorSurface));
-        updateSessionPanel(findViewById(R.id.activity_termux_root_relative_layout).getWidth());
-        findViewById(R.id.terminal_navigation_bar).setVisibility(inPictureInPictureMode ? View.GONE : View.VISIBLE);
+        View root = findViewById(R.id.activity_termux_root_relative_layout);
+        updateTerminalLayout(root.getWidth(), root.getHeight());
         getTerminalToolbarViewPager().setVisibility(!inPictureInPictureMode &&
             mPreferences.shouldShowTerminalToolbar() ? View.VISIBLE : View.GONE);
         if (inPictureInPictureMode) {
@@ -1186,7 +1228,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
 
             // Update NightMode.APP_NIGHT_MODE
-            TermuxThemeUtils.setAppNightMode(mProperties.getNightMode());
+            TermuxApplication.updateAppTheme(this);
         }
 
         setMargins();

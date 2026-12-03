@@ -676,6 +676,7 @@ public final class ExtraKeysView extends GridLayout {
     private void setButtonDisplay(MaterialButton button, ExtraKeyButton info) {
         button.setText(info.getDisplay());
         if ("SHIFT TAB".equals(info.getKey())) button.setContentDescription("Shift+Tab");
+        if ("SHIFT LEFT".equals(info.getKey())) button.setContentDescription(getContext().getString(R.string.extra_keys_shift_left));
         if ("KEYBOARD".equals(info.getKey()) &&
             ("⌨".equals(info.getDisplay()) || "KEYBOARD".equals(info.getDisplay()))) {
             button.setText("");

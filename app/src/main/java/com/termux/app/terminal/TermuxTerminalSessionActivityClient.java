@@ -381,7 +381,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     public void resumeCodexSession() {
-        String executable = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/codex";
+        TermuxService service = mActivity.getTermuxService();
+        if (service != null) {
+            TerminalSession existing = service.getRunningCodexSession();
+            if (existing != null) {
+                setCurrentSession(existing);
+                mActivity.closeSessionDrawer();
+                return;
+            }
+        }
+
+        if (new File(TermuxService.CODEX_SHORTCUT).canExecute()) {
+            addNewSession(false, "Codex", TermuxService.CODEX_SHORTCUT, null);
+            return;
+        }
+
+        String executable = TermuxService.CODEX_EXECUTABLE;
         if (!new File(executable).canExecute()) {
             new MaterialAlertDialogBuilder(mActivity).setTitle(R.string.action_resume_codex)
                 .setMessage(R.string.msg_codex_not_installed)

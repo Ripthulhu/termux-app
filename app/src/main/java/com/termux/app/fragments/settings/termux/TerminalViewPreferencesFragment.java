@@ -1,14 +1,18 @@
 package com.termux.app.fragments.settings.termux;
 
 import android.content.Context;
+import android.os.Build;
 import android.os.Bundle;
 
 import androidx.annotation.Keep;
+import androidx.preference.ListPreference;
 import androidx.preference.PreferenceDataStore;
+import androidx.preference.SeekBarPreference;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceManager;
 
 import com.termux.R;
+import com.termux.app.TermuxApplication;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 
 @Keep
@@ -23,6 +27,28 @@ public class TerminalViewPreferencesFragment extends PreferenceFragmentCompat {
         preferenceManager.setPreferenceDataStore(TerminalViewPreferencesDataStore.getInstance(context));
 
         setPreferencesFromResource(R.xml.termux_terminal_view_preferences, rootKey);
+
+        TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(context, true);
+        if (prefs == null) return;
+        ListPreference theme = findPreference("app_theme");
+        theme.setValue(prefs.getAppTheme());
+        theme.setOnPreferenceChangeListener((preference, value) -> {
+            prefs.setAppTheme((String) value);
+            TermuxApplication.updateAppTheme(context);
+            return true;
+        });
+
+        SeekBarPreference size = findPreference("terminal_text_size");
+        float density = getResources().getDisplayMetrics().density;
+        int currentSize = Math.round(prefs.getFontSize() / density);
+        size.setMax(Math.max(32, currentSize));
+        size.setValue(currentSize);
+        size.setOnPreferenceChangeListener((preference, value) -> {
+            prefs.setFontSize(Math.round((int) value * density));
+            return true;
+        });
+
+        findPreference("terminal_margin_adjustment").setVisible(Build.VERSION.SDK_INT < Build.VERSION_CODES.R);
     }
 
 }

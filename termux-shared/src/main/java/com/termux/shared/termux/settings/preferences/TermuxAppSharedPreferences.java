@@ -68,6 +68,22 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
 
 
+    public String getAppTheme() {
+        return mSharedPreferences.getString("app_theme", "config");
+    }
+
+    public void setAppTheme(String value) {
+        mSharedPreferences.edit().putString("app_theme", value).apply();
+    }
+
+    public boolean shouldUseCompactKeyboard() {
+        return mSharedPreferences.getBoolean("compact_keyboard", true);
+    }
+
+    public void setCompactKeyboard(boolean value) {
+        mSharedPreferences.edit().putBoolean("compact_keyboard", value).apply();
+    }
+
     public boolean shouldShowTerminalToolbar() {
         return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_SHOW_TERMINAL_TOOLBAR, TERMUX_APP.DEFAULT_VALUE_SHOW_TERMINAL_TOOLBAR);
     }

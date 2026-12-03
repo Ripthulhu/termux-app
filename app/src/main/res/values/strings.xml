@@ -194,12 +194,12 @@
                 <string name="termux_soft_keyboard_text_input_summary">Suggestions and autocorrect for Codex prompts. May change commands. Voice typing must also be enabled in your keyboard.</string>
 
                 <!-- Soft Keyboard -->
-                <string name="termux_soft_keyboard_enabled_title">Soft Keyboard Enabled</string>
-                <string name="termux_soft_keyboard_enabled_off">Soft keyboard will be disabled.</string>
-                <string name="termux_soft_keyboard_enabled_on">Soft keyboard will be enabled. (Default)</string>
+                <string name="termux_soft_keyboard_enabled_title">Android keyboard</string>
+                <string name="termux_soft_keyboard_enabled_off">Use physical or extra keys for input.</string>
+                <string name="termux_soft_keyboard_enabled_on">Show the Android keyboard when entering text.</string>
 
-                <!-- Soft Keyboard Only If No Hardware-->
-                <string name="termux_soft_keyboard_enabled_only_if_no_hardware_title">Soft Keyboard Only If No Hardware</string>
+                <!-- Hide with a hardware keyboard-->
+                <string name="termux_soft_keyboard_enabled_only_if_no_hardware_title">Hide with a hardware keyboard</string>
                 <string name="termux_soft_keyboard_enabled_only_if_no_hardware_off">Soft keyboard will be enabled even if
                     hardware keyboard is connected. (Default)</string>
                 <string name="termux_soft_keyboard_enabled_only_if_no_hardware_on">Soft keyboard will be enabled only if
@@ -252,4 +252,35 @@
     <!-- Donate Preference -->
     <string name="donate_preference_title">Donate</string>
 
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_appearance_summary">Theme and terminal text size</string>
+    <string name="settings_theme">App theme</string>
+    <string name="settings_theme_config">Use termux.properties</string>
+    <string name="settings_theme_system">Follow Android</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string-array name="terminal_theme_labels">
+        <item>@string/settings_theme_config</item>
+        <item>@string/settings_theme_system</item>
+        <item>@string/settings_theme_light</item>
+        <item>@string/settings_theme_dark</item>
+    </string-array>
+    <string-array name="terminal_theme_values" translatable="false">
+        <item>config</item>
+        <item>system</item>
+        <item>false</item>
+        <item>true</item>
+    </string-array>
+    <string name="settings_terminal_text_size">Terminal text size</string>
+    <string name="settings_terminal_text_size_summary">Changes the size of text inside the terminal.</string>
+    <string name="settings_keyboard_behavior">Keyboard and behavior</string>
+    <string name="settings_keyboard_behavior_summary">Extra keys, autocorrect and multitasking</string>
+    <string name="settings_show_extra_keys">Show extra keys</string>
+    <string name="settings_show_extra_keys_summary">Keep terminal shortcuts available above the Android keyboard.</string>
+    <string name="settings_compact_keys">Compact keys in short windows</string>
+    <string name="settings_compact_keys_summary">Use one row of default keys in landscape and other wide, short windows.</string>
+    <string name="settings_behavior">Behavior</string>
+    <string name="settings_keep_screen_on">Keep screen awake</string>
+    <string name="settings_keep_screen_on_summary">Keep the display on while the terminal is visible.</string>
+    <string name="settings_keep_terminal_visible_summary">Show a picture-in-picture preview when switching apps.</string>
 </resources>

@@ -1,8 +1,27 @@
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <PreferenceCategory
-        app:key="view"
-        app:title="@string/termux_terminal_view_view_header">
+        app:iconSpaceReserved="false"
+        app:title="@string/settings_appearance">
+
+        <ListPreference
+            app:key="app_theme"
+            app:title="@string/settings_theme"
+            app:iconSpaceReserved="false"
+            app:persistent="false"
+            app:entries="@array/terminal_theme_labels"
+            app:entryValues="@array/terminal_theme_values"
+            app:useSimpleSummaryProvider="true" />
+
+        <SeekBarPreference
+            app:key="terminal_text_size"
+            app:title="@string/settings_terminal_text_size"
+            app:summary="@string/settings_terminal_text_size_summary"
+            app:iconSpaceReserved="false"
+            app:persistent="false"
+            app:min="4"
+            app:showSeekBarValue="true"
+            app:seekBarIncrement="1" />
 
         <SwitchPreferenceCompat
             app:key="terminal_margin_adjustment"

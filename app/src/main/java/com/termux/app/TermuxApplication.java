@@ -2,12 +2,14 @@ package com.termux.app;
 
 import android.app.Application;
 import android.content.Context;
+import androidx.appcompat.app.AppCompatDelegate;
 
 import com.google.android.material.color.DynamicColors;
 
 import com.termux.BuildConfig;
 import com.termux.shared.errors.Error;
 import com.termux.shared.logger.Logger;
+import com.termux.shared.theme.NightMode;
 import com.termux.shared.termux.TermuxBootstrap;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
@@ -42,13 +44,13 @@ public class TermuxApplication extends Application {
         TermuxBootstrap.setTermuxPackageManagerAndVariant(BuildConfig.TERMUX_PACKAGE_VARIANT);
 
         // Init app wide SharedProperties loaded from termux.properties
-        TermuxAppSharedProperties properties = TermuxAppSharedProperties.init(context);
+        TermuxAppSharedProperties.init(context);
 
         // Init app wide shell manager
         TermuxShellManager shellManager = TermuxShellManager.init(context);
 
         // Set NightMode.APP_NIGHT_MODE
-        TermuxThemeUtils.setAppNightMode(properties.getNightMode());
+        updateAppTheme(context);
 
         // Check and create termux files directory. If failed to access it like in case of secondary
         // user or external sd card installation, then don't run files directory related code
@@ -86,4 +88,12 @@ public class TermuxApplication extends Application {
         preferences.setLogLevel(null, preferences.getLogLevel());
     }
 
+    public static void updateAppTheme(Context context) {
+        TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(context);
+        String theme = prefs == null ? "config" : prefs.getAppTheme();
+        if ("config".equals(theme)) theme = TermuxAppSharedProperties.getProperties().getNightMode();
+        NightMode mode = NightMode.modeOf(theme, NightMode.SYSTEM);
+        TermuxThemeUtils.setAppNightMode(mode.getName());
+        AppCompatDelegate.setDefaultNightMode(mode.getMode());
+    }
 }
