@@ -45,7 +45,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     private final TermuxActivity mActivity;
 
-    private static final int MAX_SESSIONS = 8;
 
     private SoundPool mBellSoundPool;
 
@@ -377,7 +376,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     public void addNewSession(boolean isFailSafe, String sessionName) {
-        addNewSession(isFailSafe, sessionName, null, null);
+        addNewSession(isFailSafe, sessionName, null, null, false);
     }
 
     public void resumeCodexSession() {
@@ -392,7 +391,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         }
 
         if (new File(TermuxService.CODEX_SHORTCUT).canExecute()) {
-            addNewSession(false, "Codex", TermuxService.CODEX_SHORTCUT, null);
+            addNewSession(false, "Codex", TermuxService.CODEX_SHORTCUT, null, true);
             return;
         }
 
@@ -404,14 +403,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return;
         }
 
-        addNewSession(false, "Codex", executable, new String[]{"resume", "--all"});
+        addNewSession(false, "Codex", executable, new String[]{"resume", "--all"}, true);
     }
 
-    private void addNewSession(boolean isFailSafe, String sessionName, String executable, String[] arguments) {
+    private void addNewSession(boolean isFailSafe, String sessionName, String executable, String[] arguments, boolean resumeCodex) {
         TermuxService service = mActivity.getTermuxService();
         if (service == null) return;
 
-        if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
+        if (!service.canAddSession(resumeCodex)) {
             new MaterialAlertDialogBuilder(mActivity).setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
                 .setPositiveButton(android.R.string.ok, null).show();
         } else {

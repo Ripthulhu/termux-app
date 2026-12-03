@@ -17,8 +17,10 @@ import com.termux.shared.termux.TermuxConstants;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.Collections;
-import java.util.LinkedList;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * A document provider for the Storage Access Framework which exposes the files in the
@@ -164,28 +166,36 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     public Cursor querySearchDocuments(String rootId, String query, String[] projection) throws FileNotFoundException {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_DOCUMENT_PROJECTION);
         final File parent = getFileForDocId(rootId);
+        final String base;
+        try {
+            base = BASE_DIR.getCanonicalPath();
+        } catch (IOException | SecurityException e) {
+            return result;
+        }
 
         // This example implementation searches file names for the query and doesn't rank search
         // results, so we can stop as soon as we find a sufficient number of matches.  Other
         // implementations might rank results and use other data about files, rather than the file
         // name, to produce a match.
-        final LinkedList<File> pending = new LinkedList<>();
+        final ArrayDeque<File> pending = new ArrayDeque<>();
+        final Set<String> visitedDirectories = new HashSet<>();
         pending.add(parent);
 
         final int MAX_SEARCH_RESULTS = 50;
         while (!pending.isEmpty() && result.getCount() < MAX_SEARCH_RESULTS) {
-            final File file = pending.removeFirst();
-            // Avoid directories outside the $HOME directory linked with symlinks (to avoid e.g. search
-            // through the whole SD card).
-            if (isChildDocument(BASE_DIR.getPath(), file.getPath())) {
+            final File file = pending.remove();
+            try {
+                String resolved = file.getCanonicalPath();
+                if (!file.exists() || !isWithin(base, resolved)) continue;
                 if (file.isDirectory()) {
+                    if (!visitedDirectories.add(resolved)) continue;
                     File[] children = file.listFiles();
                     if (children != null) Collections.addAll(pending, children);
-                } else {
-                    if (file.getName().toLowerCase().contains(query)) {
-                        includeFile(result, null, file);
-                    }
+                } else if (file.getName().toLowerCase().contains(query)) {
+                    includeFile(result, null, file);
                 }
+            } catch (IOException | SecurityException ignored) {
+                // A file can disappear or become unreadable while searching.
             }
         }
 
@@ -198,11 +208,15 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
             // A grant follows the resolved directory, including an explicitly selected storage link.
             String parent = getFileForDocId(parentDocumentId).getCanonicalPath();
             String child = getFileForDocId(documentId).getCanonicalPath();
-            String prefix = parent.endsWith(File.separator) ? parent : parent + File.separator;
-            return child.equals(parent) || child.startsWith(prefix);
+            return isWithin(parent, child);
         } catch (IOException | SecurityException e) {
             return false;
         }
+    }
+
+    private static boolean isWithin(String parent, String child) {
+        String prefix = parent.endsWith(File.separator) ? parent : parent + File.separator;
+        return child.equals(parent) || child.startsWith(prefix);
     }
 
     /**

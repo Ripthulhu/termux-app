@@ -37,6 +37,7 @@ import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import static org.junit.Assert.*;
 
@@ -252,6 +253,56 @@ public class TermuxKeyboardInputTest {
         connection.commitText("persists", 1);
         assertEquals("\u001b[Cs", readQueuedText(session));
         assertEquals("persists", connection.getTextBeforeCursor(50, 0).toString());
+    }
+
+    @Test @Config(sdk = 33) public void leavingTheKnownTextResetsKeyboardContext() {
+        TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
+        activity.getPreferences().setSoftKeyboardTextInputEnabled(true);
+        TerminalView view = activity.getTerminalView();
+        TerminalSession session = prepareTerminal(view);
+        InputConnection connection = view.onCreateInputConnection(new EditorInfo());
+
+        for (int key : new int[]{KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_DPAD_RIGHT}) {
+            ((ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE))
+                .setPrimaryClip(ClipData.newPlainText("test", "echo hello "));
+            activity.mTermuxTerminalViewClient.doPaste();
+            connection.commitText("xyz", 1);
+            assertEquals("echo hello xyz", readQueuedText(session));
+
+            view.onKeyDown(key, new KeyEvent(KeyEvent.ACTION_DOWN, key));
+            readQueuedText(session);
+            assertEquals("", connection.getSurroundingText(50, 50, 0).getText().toString());
+            connection.commitText("a", 1);
+            assertEquals("a", readQueuedText(session));
+        }
+    }
+
+    @Test @Config(sdk = 33) public void aFullQueueRejectsTheWholeCorrectionAndKeepsTheOriginalContext() {
+        TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
+        activity.getPreferences().setSoftKeyboardTextInputEnabled(true);
+        TerminalView view = activity.getTerminalView();
+        TerminalSession session = prepareTerminal(view);
+        InputConnection connection = view.onCreateInputConnection(new EditorInfo());
+        connection.commitText("teh", 1);
+        assertEquals("teh", readQueuedText(session));
+
+        byte[] pending = new byte[1024 * 1024 - 2];
+        Arrays.fill(pending, (byte) 'x');
+        session.write(pending, 0, pending.length);
+        connection.beginBatchEdit();
+        connection.deleteSurroundingText(2, 0);
+        connection.commitText("he", 1);
+        connection.endBatchEdit();
+
+        byte[] actual = new byte[1024 * 1024];
+        Object queue = ReflectionHelpers.getField(session, "mTerminalToProcessIOQueue");
+        int count = ReflectionHelpers.callInstanceMethod(queue, "read",
+            ClassParameter.from(byte[].class, actual), ClassParameter.from(boolean.class, false));
+        assertArrayEquals(pending, Arrays.copyOf(actual, count));
+        assertEquals("teh", connection.getTextBeforeCursor(50, 0).toString());
+        assertTrue(replaceText(connection, 1, 3, "he"));
+        assertEquals("\u007f\u007fhe", readQueuedText(session));
+        assertEquals("the", connection.getTextBeforeCursor(50, 0).toString());
     }
 
     @Test @Config(sdk = 33) public void aBatchUsesOneConsistentEditorAndSupportsCorrectionsEarlierInTheInput() {

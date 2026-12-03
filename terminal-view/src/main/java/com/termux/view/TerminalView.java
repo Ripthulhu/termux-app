@@ -405,6 +405,7 @@ public final class TerminalView extends View {
 
     private void sendTextToTerminal(CharSequence text) {
         stopTextSelectionMode();
+        TerminalSession session = mTermSession;
         final int textLengthInChars = text.length();
         for (int i = 0; i < textLengthInChars; i++) {
             char firstChar = text.charAt(i);
@@ -458,6 +459,7 @@ public final class TerminalView extends View {
             }
 
             inputCodePoint(KEY_EVENT_SOURCE_SOFT_KEYBOARD, codePoint, ctrlHeld, false);
+            if (mTermSession != session) break;
         }
     }
 
@@ -556,38 +558,59 @@ public final class TerminalView extends View {
 
         private void synchronizeText() {
             if (mEmulator == null || mTermSession == null) { resetImeText(); return; }
+            TerminalSession session = mTermSession;
             String next = mImeText.toString();
             int cursor = Selection.getSelectionEnd(mImeText);
+            boolean changed = !next.equals(mImeSentText);
+            if (!changed && cursor == mImeCursor) {
+                if (mBatchDepth == 0) updateImeSelection();
+                return;
+            }
             int prefix = 0;
             while (prefix < mImeSentText.length() && prefix < next.length() &&
                 mImeSentText.charAt(prefix) == next.charAt(prefix)) prefix++;
             if (prefix > 0 && prefix < mImeSentText.length() &&
                 Character.isLowSurrogate(mImeSentText.charAt(prefix))) prefix--;
+            // Some keyboards send the deletion and replacement as separate calls in one batch.
+            if (mBatchDepth > 0 && (prefix < mImeSentText.length() || cursor != next.length())) return;
 
+            int editStart = prefix;
             mApplyingImeEdit = true;
             mImeContextInvalidated = false;
+            boolean accepted;
             try {
-                if (!next.equals(mImeSentText)) {
-                    moveCursor(mImeSentText.length());
-                    int deletes = mImeSentText.codePointCount(prefix, mImeSentText.length());
-                    for (int i = 0; i < deletes; i++) handleKeyCode(KeyEvent.KEYCODE_DEL, 0);
-                    sendTextToTerminal(next.substring(prefix));
-                    mImeSentText = next;
-                    mImeCursor = next.length();
-                }
-                if (!mImeContextInvalidated) moveCursor(cursor);
+                accepted = session.tryWriteInput(() -> {
+                    if (changed) {
+                        sendCursorMovement(mImeSentText, mImeCursor, mImeSentText.length());
+                        int deletes = mImeSentText.codePointCount(editStart, mImeSentText.length());
+                        for (int i = 0; i < deletes; i++) handleKeyCode(KeyEvent.KEYCODE_DEL, 0);
+                        sendTextToTerminal(next.substring(editStart));
+                    }
+                    if (!mImeContextInvalidated)
+                        sendCursorMovement(next, changed ? next.length() : mImeCursor, cursor);
+                });
             } finally {
                 mApplyingImeEdit = false;
             }
-            if (mImeContextInvalidated) resetImeText();
-            else if (mBatchDepth == 0) updateImeSelection();
+            if (mImeContextInvalidated) {
+                resetImeText();
+                return;
+            }
+            if (accepted) {
+                mImeSentText = next;
+                mImeCursor = cursor;
+            } else {
+                BaseInputConnection.removeComposingSpans(mImeText);
+                mImeText.replace(0, mImeText.length(), mImeSentText);
+                Selection.setSelection(mImeText, mImeCursor);
+            }
+            if (mBatchDepth == 0) updateImeSelection();
         }
 
-        private void moveCursor(int target) {
-            int key = target < mImeCursor ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT;
-            int steps = mImeSentText.codePointCount(Math.min(target, mImeCursor), Math.max(target, mImeCursor));
+        private void sendCursorMovement(String text, int from, int to) {
+            int key = to < from ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT;
+            int steps = text.codePointCount(Math.min(to, from), Math.max(to, from));
             for (int i = 0; i < steps; i++) handleKeyCode(key, 0);
-            mImeCursor = target;
         }
     }
 
@@ -595,6 +618,7 @@ public final class TerminalView extends View {
         if (!mClient.shouldUseTextInput()) return;
         if (modified || codePoint < 32 || codePoint == 127) { resetImeText(); return; }
         if (mApplyingImeEdit) return;
+        if (hasUnsentImeEdit()) { resetImeText(); return; }
         int cursor = Math.max(0, Selection.getSelectionEnd(mImeText));
         String text = new String(Character.toChars(codePoint));
         mImeText.insert(cursor, text);
@@ -607,27 +631,28 @@ public final class TerminalView extends View {
 
     private void recordImeKey(int key, int modifiers) {
         if (!mClient.shouldUseTextInput() || mApplyingImeEdit) return;
-        if ((modifiers & ~KeyHandler.KEYMOD_NUM_LOCK) != 0) { resetImeText(); return; }
+        if ((modifiers & ~KeyHandler.KEYMOD_NUM_LOCK) != 0 || hasUnsentImeEdit()) { resetImeText(); return; }
         int cursor = Math.max(0, Selection.getSelectionEnd(mImeText));
         switch (key) {
             case KeyEvent.KEYCODE_DEL:
-                if (cursor > 0) {
-                    int start = Character.offsetByCodePoints(mImeText, cursor, -1);
-                    mImeText.delete(start, cursor);
-                    cursor = start;
-                }
+                if (cursor == 0) { resetImeText(); return; }
+                int start = Character.offsetByCodePoints(mImeText, cursor, -1);
+                mImeText.delete(start, cursor);
+                cursor = start;
                 break;
             case KeyEvent.KEYCODE_FORWARD_DEL:
-                if (cursor < mImeText.length()) mImeText.delete(cursor, Character.offsetByCodePoints(mImeText, cursor, 1));
+                if (cursor == mImeText.length()) { resetImeText(); return; }
+                mImeText.delete(cursor, Character.offsetByCodePoints(mImeText, cursor, 1));
                 break;
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (cursor > 0) cursor = Character.offsetByCodePoints(mImeText, cursor, -1);
+                if (cursor == 0) { resetImeText(); return; }
+                cursor = Character.offsetByCodePoints(mImeText, cursor, -1);
                 break;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (cursor < mImeText.length()) cursor = Character.offsetByCodePoints(mImeText, cursor, 1);
+                if (cursor == mImeText.length()) { resetImeText(); return; }
+                cursor = Character.offsetByCodePoints(mImeText, cursor, 1);
                 break;
-            case KeyEvent.KEYCODE_MOVE_HOME: cursor = 0; break;
-            case KeyEvent.KEYCODE_MOVE_END: cursor = mImeText.length(); break;
+            // Home and End may jump beyond the text the keyboard knows.
             default: resetImeText(); return;
         }
         BaseInputConnection.removeComposingSpans(mImeText);
@@ -635,6 +660,10 @@ public final class TerminalView extends View {
         mImeSentText = mImeText.toString();
         mImeCursor = cursor;
         updateImeSelection();
+    }
+
+    private boolean hasUnsentImeEdit() {
+        return mImeCursor != Selection.getSelectionEnd(mImeText) || !TextUtils.equals(mImeText, mImeSentText);
     }
 
     @Override
@@ -1113,8 +1142,8 @@ public final class TerminalView extends View {
             }
 
             // If left alt, send escape before the code point to make e.g. Alt+B and Alt+F work in readline:
-            mTermSession.writeCodePoint(altDown, codePoint);
-            recordImeCodePoint(codePoint, controlDown || altDown);
+            if (mTermSession.tryWriteCodePoint(altDown, codePoint))
+                recordImeCodePoint(codePoint, controlDown || altDown);
         }
     }
 
@@ -1130,8 +1159,7 @@ public final class TerminalView extends View {
         TerminalEmulator term = mTermSession.getEmulator();
         String code = KeyHandler.getCode(keyCode, keyMod, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode());
         if (code == null) return false;
-        mTermSession.write(code);
-        recordImeKey(keyCode, keyMod);
+        if (mTermSession.tryWrite(code)) recordImeKey(keyCode, keyMod);
         return true;
     }
 

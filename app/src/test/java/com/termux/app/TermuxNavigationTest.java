@@ -120,6 +120,29 @@ public class TermuxNavigationTest {
     }
 
     @Test
+    @Config(sdk = 30)
+    public void exitedCodexCanBeReplacedAtTheSessionLimit() {
+        TermuxService service = Robolectric.buildService(TermuxService.class).create().get();
+        TermuxShellManager manager = new TermuxShellManager(service);
+        ReflectionHelpers.setField(service, "mShellManager", manager);
+        for (int i = 0; i < 7; i++)
+            assertTrue(service.createTermuxSession("/system/bin/sh", null, null, "/", false, null) != null);
+        TermuxSession old = service.createTermuxSession(TermuxService.CODEX_EXECUTABLE,
+            new String[]{"resume", "--all"}, null, "/", false, "Codex");
+        assertEquals(8, service.getTermuxSessionsSize());
+        assertFalse(service.canAddSession(true));
+        ReflectionHelpers.setField(old.getTerminalSession(), "mShellPid", -1);
+        assertFalse(service.canAddSession(false));
+        assertTrue(service.canAddSession(true));
+
+        TermuxSession resumed = service.createTermuxSession(TermuxService.CODEX_EXECUTABLE,
+            new String[]{"resume", "--all"}, null, "/", false, "Codex");
+        assertFalse(manager.mTermuxSessions.contains(old));
+        assertEquals(8, service.getTermuxSessionsSize());
+        assertSame(resumed.getTerminalSession(), service.getRunningCodexSession());
+    }
+
+    @Test
     public void sessionsButtonOpensDrawerWithoutEnablingEdgeSwipe() {
         TermuxActivity activity = Robolectric.buildActivity(TermuxActivity.class).create().get();
         DrawerLayout drawer = activity.getDrawer();

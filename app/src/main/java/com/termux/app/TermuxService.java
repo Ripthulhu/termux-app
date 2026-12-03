@@ -78,6 +78,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private final Handler mHandler = new Handler();
 
     public static final String CODEX_EXECUTABLE = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/codex";
+    private static final int MAX_SESSIONS = 8;
     public static final String CODEX_SHORTCUT = TermuxConstants.TERMUX_SHORTCUT_SCRIPTS_DIR_PATH + "/Codex";
     private TermuxSession mCodexSession;
 
@@ -656,6 +657,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return terminal.isRunning() ? terminal : null;
     }
 
+    public synchronized boolean canAddSession(boolean resumeCodex) {
+        return mShellManager.mTermuxSessions.size() < MAX_SESSIONS ||
+            (resumeCodex && mCodexSession != null && mShellManager.mTermuxSessions.contains(mCodexSession) &&
+                !mCodexSession.getTerminalSession().isRunning());
+    }
+
     /** Remove a TermuxSession. */
     public synchronized int removeTermuxSession(TerminalSession sessionToRemove) {
         int index = getIndexOfSession(sessionToRemove);
@@ -668,7 +675,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Callback received when a {@link TermuxSession} finishes. */
     @Override
-    public void onTermuxSessionExited(final TermuxSession termuxSession) {
+    public synchronized void onTermuxSessionExited(final TermuxSession termuxSession) {
         if (termuxSession != null) {
             ExecutionCommand executionCommand = termuxSession.getExecutionCommand();
 
@@ -679,6 +686,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 TermuxPluginUtils.processPluginExecutionCommandResult(this, LOG_TAG, executionCommand);
 
             mShellManager.mTermuxSessions.remove(termuxSession);
+            if (mCodexSession == termuxSession) mCodexSession = null;
 
             // Notify {@link TermuxSessionsListViewController} that sessions list has been updated if
             // activity in is foreground

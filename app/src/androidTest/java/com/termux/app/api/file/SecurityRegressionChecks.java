@@ -3,6 +3,7 @@ package com.termux.app.api.file;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -15,6 +16,7 @@ import android.view.Gravity;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.filepicker.TermuxDocumentsProvider;
+import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalSession;
 
@@ -30,8 +32,11 @@ import java.util.List;
 
 /** Native checks for Linux file semantics and a blocked PTY; run on a disposable emulator. */
 public class SecurityRegressionChecks extends Instrumentation {
+    private boolean mSearchOnly;
+
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        mSearchOnly = arguments != null && "search".equals(arguments.getString("check"));
         start();
     }
 
@@ -39,14 +44,19 @@ public class SecurityRegressionChecks extends Instrumentation {
         Bundle result = new Bundle();
         Bundle status = new Bundle();
         status.putString("class", getClass().getName());
-        status.putString("test", "fileAndInputSecurity");
+        status.putString("test", mSearchOnly ? "directorySearch" : "fileAndInputSecurity");
         status.putInt("numtests", 1);
         status.putInt("current", 1);
         sendStatus(1, status);
         try {
-            checkFiles();
-            checkStalledTerminal();
-            result.putString("stream", "PASS: file boundaries, exclusive saves, partial-file cleanup and responsive stalled-terminal input\n");
+            checkDirectorySearch();
+            if (mSearchOnly) {
+                result.putString("stream", "PASS: directory search visits symbolic link targets once\n");
+            } else {
+                checkFiles();
+                checkStalledTerminal();
+                result.putString("stream", "PASS: file boundaries, directory search, exclusive saves, partial-file cleanup and responsive stalled-terminal input\n");
+            }
             sendStatus(0, status);
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
@@ -59,6 +69,28 @@ public class SecurityRegressionChecks extends Instrumentation {
 
     private static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
+    }
+
+    private void checkDirectorySearch() throws Exception {
+        File home = TermuxConstants.TERMUX_HOME_DIR;
+        require(home.isDirectory() || home.mkdirs(), "Create search fixture home");
+        File root = File.createTempFile("termux-search-", "", home);
+        require(root.delete() && root.mkdir(), "Create search fixture directory");
+        File project = new File(root, "project");
+        File alias = new File(root, "alias");
+        File notes = new File(project, "project-notes.txt");
+        try {
+            require(project.mkdir() && notes.createNewFile(), "Create search fixture file");
+            Os.symlink("project", alias.getAbsolutePath());
+            try (Cursor results = new TermuxDocumentsProvider().querySearchDocuments(root.getAbsolutePath(), "notes", null)) {
+                require(results.getCount() == 1, "The project and its alias should yield one search result");
+            }
+        } finally {
+            alias.delete();
+            notes.delete();
+            project.delete();
+            root.delete();
+        }
     }
 
     private void checkFiles() throws Exception {
