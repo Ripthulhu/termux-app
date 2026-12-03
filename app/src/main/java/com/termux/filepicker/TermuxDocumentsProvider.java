@@ -17,8 +17,10 @@ import com.termux.shared.termux.TermuxConstants;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.Collections;
-import java.util.LinkedList;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * A document provider for the Storage Access Framework which exposes the files in the
@@ -90,7 +92,9 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) throws FileNotFoundException {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_DOCUMENT_PROJECTION);
         final File parent = getFileForDocId(parentDocumentId);
-        for (File file : parent.listFiles()) {
+        File[] children = parent.listFiles();
+        if (children == null) throw new FileNotFoundException("Cannot list directory: " + parentDocumentId);
+        for (File file : children) {
             includeFile(result, null, file);
         }
         return result;
@@ -117,10 +121,16 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     @Override
     public String createDocument(String parentDocumentId, String mimeType, String displayName) throws FileNotFoundException {
-        File newFile = new File(parentDocumentId, displayName);
+        File parent = getFileForDocId(parentDocumentId);
+        if (!parent.isDirectory() || displayName == null || displayName.isEmpty() ||
+            displayName.equals(".") || displayName.equals("..") || displayName.indexOf('/') >= 0 ||
+            displayName.indexOf('\\') >= 0 || displayName.indexOf('\0') >= 0) {
+            throw new FileNotFoundException("Invalid document name");
+        }
+        File newFile = new File(parent, displayName);
         int noConflictId = 2;
         while (newFile.exists()) {
-            newFile = new File(parentDocumentId, displayName + " (" + noConflictId++ + ")");
+            newFile = new File(parent, displayName + " (" + noConflictId++ + ")");
         }
         try {
             boolean succeeded;
@@ -156,33 +166,36 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     public Cursor querySearchDocuments(String rootId, String query, String[] projection) throws FileNotFoundException {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_DOCUMENT_PROJECTION);
         final File parent = getFileForDocId(rootId);
+        final String base;
+        try {
+            base = BASE_DIR.getCanonicalPath();
+        } catch (IOException | SecurityException e) {
+            return result;
+        }
 
         // This example implementation searches file names for the query and doesn't rank search
         // results, so we can stop as soon as we find a sufficient number of matches.  Other
         // implementations might rank results and use other data about files, rather than the file
         // name, to produce a match.
-        final LinkedList<File> pending = new LinkedList<>();
+        final ArrayDeque<File> pending = new ArrayDeque<>();
+        final Set<String> visitedDirectories = new HashSet<>();
         pending.add(parent);
 
         final int MAX_SEARCH_RESULTS = 50;
         while (!pending.isEmpty() && result.getCount() < MAX_SEARCH_RESULTS) {
-            final File file = pending.removeFirst();
-            // Avoid directories outside the $HOME directory linked with symlinks (to avoid e.g. search
-            // through the whole SD card).
-            boolean isInsideHome;
+            final File file = pending.remove();
             try {
-                isInsideHome = file.getCanonicalPath().startsWith(TermuxConstants.TERMUX_HOME_DIR_PATH);
-            } catch (IOException e) {
-                isInsideHome = true;
-            }
-            if (isInsideHome) {
+                String resolved = file.getCanonicalPath();
+                if (!file.exists() || !isWithin(base, resolved)) continue;
                 if (file.isDirectory()) {
-                    Collections.addAll(pending, file.listFiles());
-                } else {
-                    if (file.getName().toLowerCase().contains(query)) {
-                        includeFile(result, null, file);
-                    }
+                    if (!visitedDirectories.add(resolved)) continue;
+                    File[] children = file.listFiles();
+                    if (children != null) Collections.addAll(pending, children);
+                } else if (file.getName().toLowerCase().contains(query)) {
+                    includeFile(result, null, file);
                 }
+            } catch (IOException | SecurityException ignored) {
+                // A file can disappear or become unreadable while searching.
             }
         }
 
@@ -191,7 +204,19 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     @Override
     public boolean isChildDocument(String parentDocumentId, String documentId) {
-        return documentId.startsWith(parentDocumentId);
+        try {
+            // A grant follows the resolved directory, including an explicitly selected storage link.
+            String parent = getFileForDocId(parentDocumentId).getCanonicalPath();
+            String child = getFileForDocId(documentId).getCanonicalPath();
+            return isWithin(parent, child);
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
+    }
+
+    private static boolean isWithin(String parent, String child) {
+        String prefix = parent.endsWith(File.separator) ? parent : parent + File.separator;
+        return child.equals(parent) || child.startsWith(prefix);
     }
 
     /**
@@ -208,6 +233,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      * Get the file given a document id (the reverse of {@link #getDocIdForFile(File)}).
      */
     private static File getFileForDocId(String docId) throws FileNotFoundException {
+        if (docId == null) throw new FileNotFoundException("Missing document ID");
         final File f = new File(docId);
         if (!f.exists()) throw new FileNotFoundException(f.getAbsolutePath() + " not found");
         return f;

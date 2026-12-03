@@ -68,6 +68,22 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
 
 
+    public String getAppTheme() {
+        return mSharedPreferences.getString("app_theme", "config");
+    }
+
+    public void setAppTheme(String value) {
+        mSharedPreferences.edit().putString("app_theme", value).apply();
+    }
+
+    public boolean shouldUseCompactKeyboard() {
+        return mSharedPreferences.getBoolean("compact_keyboard", true);
+    }
+
+    public void setCompactKeyboard(boolean value) {
+        mSharedPreferences.edit().putBoolean("compact_keyboard", value).apply();
+    }
+
     public boolean shouldShowTerminalToolbar() {
         return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_SHOW_TERMINAL_TOOLBAR, TERMUX_APP.DEFAULT_VALUE_SHOW_TERMINAL_TOOLBAR);
     }
@@ -80,6 +96,15 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         boolean currentValue = shouldShowTerminalToolbar();
         setShowTerminalToolbar(!currentValue);
         return !currentValue;
+    }
+
+    public boolean shouldKeepTerminalVisible() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_KEEP_TERMINAL_VISIBLE,
+            TERMUX_APP.DEFAULT_VALUE_KEEP_TERMINAL_VISIBLE);
+    }
+
+    public void setKeepTerminalVisible(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_KEEP_TERMINAL_VISIBLE, value, false);
     }
 
 
@@ -104,6 +129,15 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public boolean isSoftKeyboardEnabledOnlyIfNoHardware() {
         return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_SOFT_KEYBOARD_ENABLED_ONLY_IF_NO_HARDWARE, TERMUX_APP.DEFAULT_VALUE_KEY_SOFT_KEYBOARD_ENABLED_ONLY_IF_NO_HARDWARE);
+    }
+
+    public boolean isSoftKeyboardTextInputEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_SOFT_KEYBOARD_TEXT_INPUT,
+            TERMUX_APP.DEFAULT_VALUE_SOFT_KEYBOARD_TEXT_INPUT);
+    }
+
+    public void setSoftKeyboardTextInputEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_SOFT_KEYBOARD_TEXT_INPUT, value, false);
     }
 
     public void setSoftKeyboardEnabledOnlyIfNoHardware(boolean value) {

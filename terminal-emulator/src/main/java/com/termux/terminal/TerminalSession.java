@@ -3,11 +3,13 @@ package com.termux.terminal;
 import android.annotation.SuppressLint;
 import android.os.Handler;
 import android.os.Message;
+import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 
 import java.io.File;
+import java.io.ByteArrayOutputStream;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -46,7 +48,10 @@ public final class TerminalSession extends TerminalOutput {
      * A queue written to from the main thread due to user interaction, and read by another thread which forwards by
      * writing to the {@link #mTerminalFileDescriptor}.
      */
-    final ByteQueue mTerminalToProcessIOQueue = new ByteQueue(4096);
+    final ByteQueue mTerminalToProcessIOQueue = new ByteQueue(1024 * 1024);
+    private final ThreadLocal<ByteArrayOutputStream> mInputBatch = new ThreadLocal<>();
+    private boolean mInputRejected;
+    private long mLastInputRejectedAt;
     /** Buffer to write translate code points into utf8 before writing to mTerminalToProcessIOQueue */
     private final byte[] mUtf8InputBuffer = new byte[5];
 
@@ -158,7 +163,7 @@ public final class TerminalSession extends TerminalOutput {
                         termOut.write(buffer, 0, bytesToWrite);
                     }
                 } catch (IOException e) {
-                    // Ignore.
+                    mTerminalToProcessIOQueue.close();
                 }
             }
         }.start();
@@ -176,11 +181,56 @@ public final class TerminalSession extends TerminalOutput {
     /** Write data to the shell process. */
     @Override
     public void write(byte[] data, int offset, int count) {
-        if (mShellPid > 0) mTerminalToProcessIOQueue.write(data, offset, count);
+        tryWrite(data, offset, count);
+    }
+
+    public boolean tryWrite(String data) {
+        byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
+        return tryWrite(bytes, 0, bytes.length);
+    }
+
+    /** Queue the writes made by this thread as a single input edit. */
+    public boolean tryWriteInput(Runnable edit) {
+        if (mInputBatch.get() != null) {
+            edit.run();
+            return true;
+        }
+        ByteArrayOutputStream batch = new ByteArrayOutputStream();
+        mInputBatch.set(batch);
+        try {
+            edit.run();
+        } finally {
+            mInputBatch.remove();
+        }
+        byte[] bytes = batch.toByteArray();
+        return tryWrite(bytes, 0, bytes.length);
+    }
+
+    private boolean tryWrite(byte[] data, int offset, int count) {
+        if (count == 0) return true;
+        ByteArrayOutputStream batch = mInputBatch.get();
+        if (batch != null) {
+            batch.write(data, offset, count);
+            return true;
+        }
+        if (mShellPid <= 0) return false;
+        if (mTerminalToProcessIOQueue.write(data, offset, count, false)) {
+            mInputRejected = false;
+            return true;
+        } else if (!mInputRejected || SystemClock.uptimeMillis() - mLastInputRejectedAt >= 5000) {
+            mInputRejected = true;
+            mLastInputRejectedAt = SystemClock.uptimeMillis();
+            mClient.onInputRejected(this);
+        }
+        return false;
     }
 
     /** Write the Unicode code point to the terminal encoded in UTF-8. */
     public void writeCodePoint(boolean prependEscape, int codePoint) {
+        tryWriteCodePoint(prependEscape, codePoint);
+    }
+
+    public boolean tryWriteCodePoint(boolean prependEscape, int codePoint) {
         if (codePoint > 1114111 || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
             // 1114111 (= 2**16 + 1024**2 - 1) is the highest code point, [0xD800,0xDFFF] is the surrogate range.
             throw new IllegalArgumentException("Invalid code point: " + codePoint);
@@ -213,7 +263,7 @@ public final class TerminalSession extends TerminalOutput {
             /* 10xxxxxx continuation byte with following 6 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
         }
-        write(mUtf8InputBuffer, 0, bufferPosition);
+        return tryWrite(mUtf8InputBuffer, 0, bufferPosition);
     }
 
     public TerminalEmulator getEmulator() {

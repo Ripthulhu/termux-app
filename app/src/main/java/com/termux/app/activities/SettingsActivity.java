@@ -3,6 +3,8 @@ package com.termux.app.activities;
 import android.content.Context;
 import android.os.Bundle;
 import android.os.Environment;
+import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
@@ -24,7 +26,6 @@ import com.termux.shared.android.AndroidUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.activity.media.AppCompatActivityUtils;
-import com.termux.shared.theme.NightMode;
 
 public class SettingsActivity extends AppCompatActivity {
 
@@ -32,9 +33,18 @@ public class SettingsActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        AppCompatActivityUtils.setNightMode(this, NightMode.getAppNightMode().getName(), true);
-
         setContentView(R.layout.activity_settings);
+        View settings = findViewById(R.id.settings);
+        View settingsRoot = (View) settings.getParent();
+        settingsRoot.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int readableWidth = Math.round(640 * getResources().getDisplayMetrics().density);
+            int width = Math.min(right - left, readableWidth);
+            ViewGroup.LayoutParams params = settings.getLayoutParams();
+            if (width > 0 && params.width != width) {
+                params.width = width;
+                settings.setLayoutParams(params);
+            }
+        });
         if (savedInstanceState == null) {
             getSupportFragmentManager()
                 .beginTransaction()

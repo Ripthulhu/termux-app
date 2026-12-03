@@ -2,6 +2,8 @@ package com.termux.app.fragments.settings.termux;
 
 import android.content.Context;
 import android.os.Bundle;
+import android.os.Build;
+import android.content.pm.PackageManager;
 
 import androidx.annotation.Keep;
 import androidx.preference.PreferenceDataStore;
@@ -23,19 +25,19 @@ public class TerminalIOPreferencesFragment extends PreferenceFragmentCompat {
         preferenceManager.setPreferenceDataStore(TerminalIOPreferencesDataStore.getInstance(context));
 
         setPreferencesFromResource(R.xml.termux_terminal_io_preferences, rootKey);
+        findPreference("keep_terminal_visible").setVisible(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE));
     }
 
 }
 
 class TerminalIOPreferencesDataStore extends PreferenceDataStore {
 
-    private final Context mContext;
     private final TermuxAppSharedPreferences mPreferences;
 
     private static TerminalIOPreferencesDataStore mInstance;
 
     private TerminalIOPreferencesDataStore(Context context) {
-        mContext = context;
         mPreferences = TermuxAppSharedPreferences.build(context, true);
     }
 
@@ -60,6 +62,21 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
             case "soft_keyboard_enabled_only_if_no_hardware":
                 mPreferences.setSoftKeyboardEnabledOnlyIfNoHardware(value);
                 break;
+            case "soft_keyboard_text_input":
+                mPreferences.setSoftKeyboardTextInputEnabled(value);
+                break;
+            case "show_extra_keys":
+                mPreferences.setShowTerminalToolbar(value);
+                break;
+            case "compact_keyboard":
+                mPreferences.setCompactKeyboard(value);
+                break;
+            case "screen_always_on":
+                mPreferences.setKeepScreenOn(value);
+                break;
+            case "keep_terminal_visible":
+                mPreferences.setKeepTerminalVisible(value);
+                break;
             default:
                 break;
         }
@@ -74,8 +91,18 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.isSoftKeyboardEnabled();
             case "soft_keyboard_enabled_only_if_no_hardware":
                 return mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware();
+            case "soft_keyboard_text_input":
+                return mPreferences.isSoftKeyboardTextInputEnabled();
+            case "show_extra_keys":
+                return mPreferences.shouldShowTerminalToolbar();
+            case "compact_keyboard":
+                return mPreferences.shouldUseCompactKeyboard();
+            case "screen_always_on":
+                return mPreferences.shouldKeepScreenOn();
+            case "keep_terminal_visible":
+                return mPreferences.shouldKeepTerminalVisible();
             default:
-                return false;
+                return defValue;
         }
     }
 

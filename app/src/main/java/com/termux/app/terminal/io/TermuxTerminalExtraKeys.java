@@ -23,6 +23,12 @@ import org.json.JSONException;
 public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
 
     private ExtraKeysInfo mExtraKeysInfo;
+    private ExtraKeysInfo mCompactExtraKeysInfo;
+    private boolean mCompact;
+    private static final String COMPACT_KEYS =
+        "[['KEYBOARD','ESC','TAB',{macro: 'SHIFT TAB', display: '⇧Tab'},'CTRL','ALT'," +
+        "{macro: 'SHIFT LEFT', display: '⇧←', popup: '/'},'LEFT','UP','DOWN','RIGHT','ENTER'," +
+        "{key: 'HOME', popup: 'PGUP'},{key: 'END', popup: 'PGDN'}]]";
 
     final TermuxActivity mActivity;
     final TermuxTerminalViewClient mTermuxTerminalViewClient;
@@ -62,6 +68,8 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
                 extraKeysStyle = TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE;
             }
 
+            if (TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS.equals(extrakeys))
+                mCompactExtraKeysInfo = new ExtraKeysInfo(COMPACT_KEYS, extraKeysStyle, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
             mExtraKeysInfo = new ExtraKeysInfo(extrakeys, extraKeysStyle, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
         } catch (JSONException e) {
             Logger.showToast(mActivity, "Could not load and set the \"" + TermuxPropertyConstants.KEY_EXTRA_KEYS + "\" property from the properties file: " + e.toString(), true);
@@ -78,7 +86,16 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
     }
 
     public ExtraKeysInfo getExtraKeysInfo() {
-        return mExtraKeysInfo;
+        return mCompact ? mCompactExtraKeysInfo : mExtraKeysInfo;
+    }
+
+    public boolean isCompact() { return mCompact; }
+
+    public boolean setCompact(boolean compact) {
+        compact &= mCompactExtraKeysInfo != null;
+        if (mCompact == compact) return false;
+        mCompact = compact;
+        return true;
     }
 
     @SuppressLint("RtlHardcoded")
@@ -90,9 +107,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
         } else if ("DRAWER".equals(key)) {
             DrawerLayout drawerLayout = mTermuxTerminalViewClient.getActivity().getDrawer();
             if (drawerLayout.isDrawerOpen(Gravity.LEFT))
-                drawerLayout.closeDrawer(Gravity.LEFT);
+                mActivity.closeSessionDrawer();
             else
-                drawerLayout.openDrawer(Gravity.LEFT);
+                mActivity.openSessionDrawer();
         } else if ("PASTE".equals(key)) {
             if(mTermuxTerminalSessionActivityClient != null)
                 mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);
